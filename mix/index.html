@@ -1201,6 +1201,116 @@
     margin-top:18px;
     line-height:1.6;
   }
+
+  /* --- 音声入力（手入力の補助。既存の入力方法は一切変わらない） --- */
+  .voice-card{
+    background:var(--panel);
+    border:1.5px solid var(--accent);
+    border-radius:var(--radius);
+    padding:12px 14px;
+    margin-bottom:12px;
+  }
+  .voice-row{
+    display:flex;
+    align-items:center;
+    gap:10px;
+  }
+  .voice-mic-btn{
+    width:52px; height:52px;
+    flex-shrink:0;
+    border:none;
+    border-radius:50%;
+    background:var(--accent-deep);
+    color:#fff;
+    font-size:22px;
+    line-height:1;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    box-shadow:0 2px 5px rgba(28,43,46,0.2);
+    transition:background .15s, transform .1s;
+  }
+  .voice-mic-btn:active{transform:scale(.94);}
+  .voice-mic-btn.listening{
+    background:var(--warn);
+    animation:voicePulse 1.1s ease-in-out infinite;
+  }
+  @keyframes voicePulse{
+    0%,100%{box-shadow:0 0 0 0 rgba(181,72,44,.45);}
+    50%    {box-shadow:0 0 0 11px rgba(181,72,44,0);}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .voice-mic-btn.listening{animation:none;}
+  }
+  .voice-info{flex:1; min-width:0;}
+  .voice-title{
+    font-size:12.5px;
+    font-weight:700;
+    color:var(--accent-deep);
+    display:block;
+  }
+  .voice-status{
+    font-size:11.5px;
+    color:var(--ink-soft);
+    line-height:1.6;
+    display:block;
+    margin-top:2px;
+  }
+  .voice-status.error{color:var(--warn); font-weight:700;}
+  .voice-heard{
+    font-family:var(--mono);
+    font-size:11.5px;
+    color:var(--ink-soft);
+    background:var(--paper);
+    border:1px solid var(--line);
+    border-radius:6px;
+    padding:5px 8px;
+    margin-top:8px;
+    word-break:break-all;
+  }
+  .voice-cands{margin-top:8px;}
+  .voice-cand{
+    width:100%;
+    text-align:left;
+    border:1.5px solid var(--accent);
+    background:var(--accent-soft);
+    color:var(--accent-deep);
+    border-radius:8px;
+    padding:9px 11px;
+    margin-bottom:6px;
+    cursor:pointer;
+    font-size:13px;
+    font-weight:700;
+    line-height:1.6;
+  }
+  .voice-cand:active{background:var(--accent); color:#fff;}
+  .voice-cand .vc-sub{
+    display:block;
+    font-size:11px;
+    font-weight:600;
+    opacity:.85;
+    font-family:var(--mono);
+    margin-top:2px;
+  }
+  .voice-retry{
+    width:100%;
+    border:1px solid var(--line);
+    background:#fff;
+    color:var(--ink-soft);
+    font-size:12.5px;
+    font-weight:700;
+    padding:9px;
+    border-radius:8px;
+    cursor:pointer;
+  }
+  .voice-help{
+    font-size:11px;
+    color:#a49d8c;
+    line-height:1.6;
+    margin-top:8px;
+  }
+  .voice-help b{color:var(--accent-deep);}
 </style>
 </head>
 <body>
@@ -1212,6 +1322,22 @@
   <div class="rp-tabs" id="rpTabs"></div>
   <button class="rp-add-btn" id="rpAddBtn" type="button">＋ 次のRp</button>
   <button class="rp-clear-btn" id="rpClearBtn" type="button">クリア</button>
+</div>
+
+<!-- 音声入力（補助。手入力・タップ入力はこれまでどおり使えます） -->
+<div class="voice-card" id="voiceCard" style="display:none;">
+  <div class="voice-row">
+    <button class="voice-mic-btn" id="voiceMicBtn" type="button" title="音声入力">🎤</button>
+    <div class="voice-info">
+      <span class="voice-title">音声で数値を入力</span>
+      <span class="voice-status" id="voiceStatus">タップして処方を読み上げ</span>
+    </div>
+  </div>
+  <div id="voiceResult"></div>
+  <div class="voice-help" id="voiceHelp">
+    読み方：<b>1日量 → 分割数 → 日数（必ず2桁）</b><br>
+    例）7.2 / 4.8 / 分2 / 7日分 → 「ナナニ ヨンハチ ニ ゼロナナ」
+  </div>
 </div>
 
 <!-- 定型処方（選択） -->

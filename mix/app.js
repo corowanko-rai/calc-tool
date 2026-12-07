@@ -2310,4 +2310,231 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       })
       .catch(()=>{ /* defaults.jsonが無い運用でも正常動作させる */ });
   })();
+
+  // ===================== 音声入力（補助機能） =====================
+  // 読み方のルール：[1日量の数字]を剤数ぶん → [分割数1桁] → [日数は必ず2桁]
+  //   例) 7.2 / 4.8 / 分2 / 7日分 → 「ナナニ ヨンハチ ニ ゼロナナ」→ 7248207
+  // 安全設計：
+  //   ・認識結果は必ず画面に出し、利用者がタップして確定するまで入力欄には反映しない
+  //   ・桁数や数値範囲が合わなければ解釈せず「もう一度」と促す（誤った値を黙って入れない）
+  //   ・手入力・タップ入力はこれまでどおり使え、音声はあくまで補助
+
+  const VOICE_DOSE_MIN  = 0.3;   // 1日量の下限(ml/日)
+  const VOICE_DOSE_MAX  = 20.0;  // 1日量の上限(ml/日)。大きくするほど曖昧な候補が増える
+  const VOICE_DIV_OK    = [1,2,3,4];
+  const VOICE_MAX_DRUGS = 4;
+  // 現実にあり得る処方日数だけを受け付ける。これにより桁落ちや誤認識を弾ける
+  const VOICE_DAYS_OK = (() => {
+    const s = new Set();
+    for(let d = 1; d <= 31; d++) s.add(d);
+    [35,42,49,56,60,63,70,84,90].forEach(d => s.add(d));
+    return s;
+  })();
+
+  const voiceCard   = document.getElementById('voiceCard');
+  const voiceMicBtn = document.getElementById('voiceMicBtn');
+  const voiceStatus = document.getElementById('voiceStatus');
+  const voiceResult = document.getElementById('voiceResult');
+
+  // 読み上げ文字列を数字列に正規化する。
+  // 音声認識はカタカナ・ひらがな・漢数字・「分」「に」などで返ってくることがあるため、
+  // 既知の読みをすべて数字に寄せてから数字だけを取り出す。
+  const VOICE_READINGS = [
+    // 長い読みから順に置換する（「ナナ」を「ニ」より先に処理する必要があるため）
+    ['ゼロ','0'],['ぜろ','0'],['マル','0'],['まる','0'],['レイ','0'],['れい','0'],
+    ['キュウ','9'],['きゅう','9'],['キュー','9'],['きゅー','9'],
+    ['イチ','1'],['いち','1'],
+    ['サン','3'],['さん','3'],
+    ['ヨン','4'],['よん','4'],
+    ['ロク','6'],['ろく','6'],
+    ['ナナ','7'],['なな','7'],['シチ','7'],['しち','7'],
+    ['ハチ','8'],['はち','8'],
+    ['ニ','2'],['に','2'],
+    ['ゴ','5'],['ご','5'],
+    ['シ','4'],['し','4'],
+    ['ク','9'],['く','9'],
+  ];
+  const VOICE_KANJI = {'〇':'0','零':'0','一':'1','二':'2','三':'3','四':'4',
+                       '五':'5','六':'6','七':'7','八':'8','九':'9'};
+
+  function voiceNormalize(text){
+    let s = String(text || '');
+    s = s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+    s = s.replace(/[〇零一二三四五六七八九]/g, c => VOICE_KANJI[c]);
+    for(const [k,v] of VOICE_READINGS){ s = s.split(k).join(v); }
+    return s.replace(/[^0-9]/g, '');
+  }
+
+  // 数字列を [1日量群, 分割数, 日数] に分解する。あり得る解釈をすべて返す。
+  function voiceParse(digits){
+    const n = digits.length;
+    if(n < 5) return [];                       // 最低でも 1日量2桁+分1桁+日数2桁
+    const div  = parseInt(digits[n-3], 10);
+    const days = parseInt(digits.slice(n-2), 10);
+    if(VOICE_DIV_OK.indexOf(div) === -1) return [];
+    if(!VOICE_DAYS_OK.has(days)) return [];
+    const block = digits.slice(0, n-3);
+    const out = [];
+    (function rec(i, drugs){
+      if(i === block.length){
+        if(drugs.length) out.push({ drugs: drugs.slice(), div: div, days: days });
+        return;
+      }
+      if(drugs.length >= VOICE_MAX_DRUGS) return;
+      for(const L of [2,3]){
+        if(i + L > block.length) continue;
+        if(block[i] === '0') continue;         // 1日量の先頭が0になることはない
+        const v = parseInt(block.slice(i, i+L), 10) / 10;
+        if(v >= VOICE_DOSE_MIN && v <= VOICE_DOSE_MAX) rec(i+L, drugs.concat(v));
+      }
+    })(0, []);
+    return out;
+  }
+
+  // もっともらしい順に並べるためのスコア（実務での出やすさを反映）
+  const VOICE_DAYS_W = {7:1.0,5:.85,14:.8,10:.7,3:.6,4:.55,28:.3,30:.3,21:.25,2:.2,1:.15};
+  const VOICE_DIV_W  = {3:1.0,2:.95,1:.5,4:.35};
+  function voiceScore(c){
+    let s = (VOICE_DAYS_W[c.days] || .05) * (VOICE_DIV_W[c.div] || .05);
+    s *= (c.drugs.length === 2) ? 1.0 : (c.drugs.length === 3 ? .7 : .3);
+    for(const v of c.drugs) s *= (v >= 1.0 && v <= 12.0) ? 1.0 : (v <= 15 ? .35 : .1);
+    return s;
+  }
+
+  // 確定時：入力欄に反映する（薬剤名は消さずに残し、数値だけ入れ替える）
+  function voiceApply(c){
+    state.div  = c.div;
+    state.days = c.days;
+    const next = c.drugs.map((v, i) => ({
+      name: (state.drugs[i] && state.drugs[i].name) ? state.drugs[i].name : '',
+      perDay: v
+    }));
+    while(next.length < 2) next.push({ name:'', perDay:null });
+    state.drugs = next;
+
+    syncChipUI('divChips','divCustom', state.div);
+    syncChipUI('dayChips','dayCustom', state.days);
+    render();
+
+    voiceResult.innerHTML = '';
+    voiceSetStatus('入力しました。内容をご確認ください。', false);
+  }
+
+  function voiceSetStatus(msg, isError){
+    voiceStatus.textContent = msg;
+    voiceStatus.classList.toggle('error', !!isError);
+  }
+
+  function voiceRenderCandidates(heard, digits, cands){
+    const top = cands.slice(0, 3);
+    let html = `<div class="voice-heard">聞き取り：${escapeHtml(heard)}　→　数字 ${escapeHtml(digits)}</div>`;
+    html += '<div class="voice-cands">';
+    top.forEach((c, i) => {
+      const drugTxt = c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ');
+      html += `<button type="button" class="voice-cand" data-i="${i}">
+        ${top.length > 1 ? `候補${i+1}：` : ''}${escapeHtml(drugTxt)}
+        <span class="vc-sub">分${c.div} ／ ${c.days}日分</span>
+      </button>`;
+    });
+    html += '</div>';
+    html += '<button type="button" class="voice-retry" id="voiceRetryBtn">もう一度 読み上げる</button>';
+    voiceResult.innerHTML = html;
+
+    voiceResult.querySelectorAll('.voice-cand').forEach(btn => {
+      btn.addEventListener('click', () => voiceApply(top[parseInt(btn.dataset.i, 10)]));
+    });
+    const retry = document.getElementById('voiceRetryBtn');
+    if(retry) retry.addEventListener('click', voiceStart);
+
+    voiceSetStatus(top.length > 1
+      ? '解釈が複数あります。正しいものを選んでください。'
+      : '内容を確認してタップすると入力されます。', false);
+  }
+
+  function voiceHandleText(alternatives){
+    // 認識候補を順に試し、ルールどおり解釈できたものを採用する
+    for(const heard of alternatives){
+      const digits = voiceNormalize(heard);
+      const cands  = voiceParse(digits);
+      if(cands.length){
+        cands.sort((a,b) => voiceScore(b) - voiceScore(a));
+        voiceRenderCandidates(heard, digits, cands);
+        return;
+      }
+    }
+    // どの候補も解釈できなかった → 入力欄には一切触れない
+    const heard  = alternatives[0] || '';
+    const digits = voiceNormalize(heard);
+    voiceResult.innerHTML =
+      `<div class="voice-heard">聞き取り：${escapeHtml(heard || '（無音）')}` +
+      `${digits ? '　→　数字 ' + escapeHtml(digits) + `（${digits.length}桁）` : ''}</div>` +
+      '<button type="button" class="voice-retry" id="voiceRetryBtn">もう一度 読み上げる</button>';
+    const retry = document.getElementById('voiceRetryBtn');
+    if(retry) retry.addEventListener('click', voiceStart);
+    voiceSetStatus('うまく聞き取れませんでした。入力欄は変更していません。', true);
+  }
+
+  // ---- 音声認識本体 ----
+  const VoiceSR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let voiceRecog = null;
+  let voiceListening = false;
+
+  function voiceStop(){
+    if(voiceRecog){ try{ voiceRecog.stop(); }catch(e){} }
+  }
+
+  function voiceStart(){
+    if(!VoiceSR) return;
+    if(voiceListening){ voiceStop(); return; }
+
+    voiceResult.innerHTML = '';
+    let recog;
+    try{ recog = new VoiceSR(); }catch(e){
+      voiceSetStatus('この端末では音声入力を利用できません。', true); return;
+    }
+    voiceRecog = recog;
+    recog.lang = 'ja-JP';
+    recog.continuous = false;      // 1回の発話で区切る（2回分が連結するのを防ぐ）
+    recog.interimResults = false;
+    recog.maxAlternatives = 5;     // 第2候補以降も解釈を試すため多めに受け取る
+
+    recog.onstart = () => {
+      voiceListening = true;
+      voiceMicBtn.classList.add('listening');
+      voiceSetStatus('聞き取り中…　処方を読み上げてください', false);
+    };
+    recog.onresult = (e) => {
+      const alts = [];
+      const res = e.results[0];
+      for(let i = 0; i < res.length; i++) alts.push(res[i].transcript);
+      voiceHandleText(alts);
+    };
+    recog.onerror = (e) => {
+      const msg = {
+        'not-allowed'       : 'マイクの使用が許可されていません。ブラウザの設定をご確認ください。',
+        'service-not-allowed': 'マイクの使用が許可されていません。ブラウザの設定をご確認ください。',
+        'no-speech'         : '音声が聞き取れませんでした。',
+        'audio-capture'     : 'マイクが見つかりませんでした。',
+        'network'           : '通信エラーが発生しました。',
+        'aborted'           : ''
+      }[e.error] || '音声入力でエラーが発生しました。';
+      if(msg) voiceSetStatus(msg, true);
+    };
+    recog.onend = () => {
+      voiceListening = false;
+      voiceMicBtn.classList.remove('listening');
+      if(voiceStatus.textContent.indexOf('聞き取り中') === 0){
+        voiceSetStatus('タップして処方を読み上げ', false);
+      }
+    };
+
+    try{ recog.start(); }
+    catch(e){ voiceSetStatus('音声入力を開始できませんでした。', true); }
+  }
+
+  if(VoiceSR && voiceCard){
+    voiceCard.style.display = '';          // 対応端末でのみ表示する
+    voiceMicBtn.addEventListener('click', voiceStart);
+  }
+  // 非対応ブラウザではカードごと隠れ、手入力だけで従来どおり使える
 })();
