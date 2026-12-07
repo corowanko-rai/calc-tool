@@ -2546,45 +2546,101 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       btn.addEventListener('click', () => voiceApply(top[parseInt(btn.dataset.i, 10)]));
     });
     const retry = document.getElementById('voiceRetryBtn');
-    if(retry) retry.addEventListener('click', voiceStart);
+    if(retry) retry.addEventListener('click', () => voiceStart());
 
     voiceSetStatus(top.length > 1
       ? '解釈が複数あります。正しいものを選んでください。'
       : '内容を確認してタップすると入力されます。', false);
   }
 
+  // 「次」で終わったか（続きを待つべきか）を判定する
+  function voiceEndsWithNext(text){
+    return /(つぎ|ツギ|次|そして|それから|つづいて|続いて)[\s　、,。]*$/.test(String(text || '').trim());
+  }
+
+  let voiceSegments    = [];     // 「次」で区切られた処方の断片を順にためる
+  let voiceResume      = false;  // 認識が切れた後、自動で聞き直すか
+  let voiceResumeCount = 0;      // 連続で聞き直した回数（暴走防止）
+
   function voiceHandleText(alternatives){
-    // 「クリア」の指示は、数字の解析より先に判定する
-    for(const heard of alternatives){
-      if(voiceIsClearCommand(heard)){ voiceRenderClear(); return; }
-    }
-    // 認識候補を順に試し、ルールどおり解釈できたものを採用する
-    for(const heard of alternatives){
-      const parts = voiceSplitRx(heard);
-      if(!parts.length) continue;
-      const lists = [];
-      let ok = true;
-      for(const p of parts){
-        const cands = voiceParse(voiceNormalize(p));
-        if(!cands.length){ ok = false; break; }   // 1つでも解釈できなければ全体を不採用
-        cands.sort((a, b) => voiceScore(b) - voiceScore(a));
-        lists.push(cands);
-      }
-      if(ok){
-        const digits = parts.map(p => voiceNormalize(p)).join(' ／ ');
-        voiceRenderCandidates(heard, digits, voiceCombine(lists));
-        return;
+    // 「クリア」の指示は、まだ何もためていないときだけ受け付ける
+    if(!voiceSegments.length){
+      for(const heard of alternatives){
+        if(voiceIsClearCommand(heard)){ voiceRenderClear(); return; }
       }
     }
-    // どの候補も解釈できなかった → 入力欄には一切触れない
-    const heard  = alternatives[0] || '';
+
+    const heard = alternatives[0] || '';
+
+    // 「次」で終わっていたら、ここまでを覚えて続きの読み上げを待つ
+    if(voiceEndsWithNext(heard) && voiceResumeCount < 8){
+      voiceSegments = voiceSegments.concat(voiceSplitRx(heard));
+      voiceResume = true;
+      voiceResumeCount++;
+      return;                    // 実際の聞き直しは onend で行う
+    }
+
+    // 単独の読み上げなら、第2候補以降の聞き取り結果も試す
+    if(!voiceSegments.length){
+      for(const alt of alternatives){
+        const parts = voiceSplitRx(alt);
+        if(!parts.length) continue;
+        const lists = voiceParseSegments(parts);
+        if(lists){
+          voiceRenderCandidates(alt, parts.map(p => voiceNormalize(p)).join(' ／ '), voiceCombine(lists));
+          voiceResetBuffer();
+          return;
+        }
+      }
+      voiceFail(alternatives[0] || '');
+      return;
+    }
+
+    // 「次」で分けて読み上げた場合は、ためた断片と合わせて確定する
+    voiceSegments = voiceSegments.concat(voiceSplitRx(heard));
+    voiceFinalize();
+  }
+
+  // 各断片を解析する。1つでも解釈できなければ null を返す（部分的には入力しない）
+  function voiceParseSegments(parts){
+    const lists = [];
+    for(const p of parts){
+      const cands = voiceParse(voiceNormalize(p));
+      if(!cands.length) return null;
+      cands.sort((a, b) => voiceScore(b) - voiceScore(a));
+      lists.push(cands);
+    }
+    return lists;
+  }
+
+  function voiceResetBuffer(){
+    voiceSegments = [];
+    voiceResume = false;
+    voiceResumeCount = 0;
+  }
+
+  // ためた断片をまとめて候補にする
+  function voiceFinalize(){
+    const segs = voiceSegments.slice();
+    voiceResetBuffer();
+    if(!segs.length){ voiceFail(''); return; }
+    const lists = voiceParseSegments(segs);
+    if(!lists){ voiceFail(segs.join(' 次 ')); return; }
+    voiceRenderCandidates(segs.join(' 次 '),
+      segs.map(p => voiceNormalize(p)).join(' ／ '),
+      voiceCombine(lists));
+  }
+
+  // 解釈できなかったとき → 入力欄には一切触れない
+  function voiceFail(heard){
+    voiceResetBuffer();
     const digits = voiceNormalize(heard);
     voiceResult.innerHTML =
       `<div class="voice-heard">聞き取り：${escapeHtml(heard || '（無音）')}` +
       `${digits ? '　→　数字 ' + escapeHtml(digits) + `（${digits.length}桁）` : ''}</div>` +
       '<button type="button" class="voice-retry" id="voiceRetryBtn">もう一度 読み上げる</button>';
     const retry = document.getElementById('voiceRetryBtn');
-    if(retry) retry.addEventListener('click', voiceStart);
+    if(retry) retry.addEventListener('click', () => voiceStart());
     voiceSetStatus('うまく聞き取れませんでした。入力欄は変更していません。', true);
   }
 
@@ -2597,11 +2653,15 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     if(voiceRecog){ try{ voiceRecog.stop(); }catch(e){} }
   }
 
-  function voiceStart(){
+  // resume=true のときは「次」で中断した続きを聞き直す（ためた断片を保持する）
+  function voiceStart(resume){
     if(!VoiceSR) return;
     if(voiceListening){ voiceStop(); return; }
 
-    voiceResult.innerHTML = '';
+    if(!resume){
+      voiceResetBuffer();
+      voiceResult.innerHTML = '';
+    }
     let recog;
     try{ recog = new VoiceSR(); }catch(e){
       voiceSetStatus('この端末では音声入力を利用できません。', true); return;
@@ -2614,8 +2674,11 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
 
     recog.onstart = () => {
       voiceListening = true;
+      voiceMicBtn.classList.remove('waiting');
       voiceMicBtn.classList.add('listening');
-      voiceSetStatus('聞き取り中…　処方を読み上げてください', false);
+      voiceSetStatus(voiceSegments.length
+        ? `聞き取り中…　Rp${voiceSegments.length + 1} をどうぞ`
+        : '聞き取り中…　処方を読み上げてください', false);
     };
     recog.onresult = (e) => {
       const alts = [];
@@ -2624,6 +2687,12 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       voiceHandleText(alts);
     };
     recog.onerror = (e) => {
+      // 「次」まで言って止まった場合は、ためた分で確定する
+      if(e.error === 'no-speech' && voiceSegments.length){
+        voiceResume = false;
+        voiceFinalize();
+        return;
+      }
       const msg = {
         'not-allowed'       : 'マイクの使用が許可されていません。ブラウザの設定をご確認ください。',
         'service-not-allowed': 'マイクの使用が許可されていません。ブラウザの設定をご確認ください。',
@@ -2632,11 +2701,29 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
         'network'           : '通信エラーが発生しました。',
         'aborted'           : ''
       }[e.error] || '音声入力でエラーが発生しました。';
-      if(msg) voiceSetStatus(msg, true);
+      if(msg){ voiceResetBuffer(); voiceSetStatus(msg, true); }
     };
     recog.onend = () => {
       voiceListening = false;
       voiceMicBtn.classList.remove('listening');
+
+      // 「次」で終わっていたら、続きを聞くために自動で再開する
+      if(voiceResume){
+        voiceResume = false;
+        voiceMicBtn.classList.add('waiting');
+        voiceSetStatus(`Rp${voiceSegments.length}まで聞き取りました。続けて次の処方をどうぞ`, false);
+        voiceResult.innerHTML =
+          '<button type="button" class="voice-retry" id="voiceDoneBtn">ここまでで入力する</button>';
+        const done = document.getElementById('voiceDoneBtn');
+        if(done) done.addEventListener('click', () => {
+          voiceResume = false;
+          voiceStop();
+          voiceFinalize();
+        });
+        setTimeout(() => voiceStart(true), 150);
+        return;
+      }
+      voiceMicBtn.classList.remove('waiting');
       if(voiceStatus.textContent.indexOf('聞き取り中') === 0){
         voiceSetStatus('タップして処方を読み上げ', false);
       }
@@ -2648,7 +2735,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
 
   if(VoiceSR && voiceCard){
     voiceCard.style.display = '';          // 対応端末でのみ表示する
-    voiceMicBtn.addEventListener('click', voiceStart);
+    voiceMicBtn.addEventListener('click', () => voiceStart());
   }
   // 非対応ブラウザではカードごと隠れ、手入力だけで従来どおり使える
 })();

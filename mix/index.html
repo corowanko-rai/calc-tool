@@ -1236,6 +1236,10 @@
     background:var(--warn);
     animation:voicePulse 1.1s ease-in-out infinite;
   }
+  /* 「次」と言ったあと、続きの読み上げを待っている状態 */
+  .voice-mic-btn.waiting{
+    background:var(--accent);
+  }
   @keyframes voicePulse{
     0%,100%{box-shadow:0 0 0 0 rgba(181,72,44,.45);}
     50%    {box-shadow:0 0 0 11px rgba(181,72,44,0);}
