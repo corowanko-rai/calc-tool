@@ -2401,8 +2401,8 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     return s;
   }
 
-  // 確定時：入力欄に反映する（薬剤名は消さずに残し、数値だけ入れ替える）
-  function voiceApply(c){
+  // 1つの処方を state に流し込む（画面の再描画はしない）
+  function voiceSetState(c){
     state.div  = c.div;
     state.days = c.days;
     const next = c.drugs.map((v, i) => ({
@@ -2411,13 +2411,72 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     }));
     while(next.length < 2) next.push({ name:'', perDay:null });
     state.drugs = next;
+  }
+
+  // 確定時：入力欄に反映する
+  //   処方が1つ … いま開いているRpに入れる（薬剤名は消さずに残す）
+  //   処方が複数 … Rp1〜RpN として作り直す
+  function voiceApply(list){
+    if(list.length === 1){
+      voiceSetState(list[0]);
+      rpList[activeRpIndex] = cloneRpState(state);
+    } else {
+      const built = [];
+      for(const c of list){
+        const fresh = freshRpState();
+        state.div = fresh.div; state.days = fresh.days;
+        state.round = fresh.round; state.drugs = fresh.drugs;
+        voiceSetState(c);
+        built.push(cloneRpState(state));
+      }
+      rpList = built;
+      activeRpIndex = 0;
+      const f = cloneRpState(rpList[0]);
+      state.div = f.div; state.days = f.days; state.round = f.round; state.drugs = f.drugs;
+    }
 
     syncChipUI('divChips','divCustom', state.div);
     syncChipUI('dayChips','dayCustom', state.days);
+    syncChipUI('roundChips','roundCustom', state.round);
     render();
 
     voiceResult.innerHTML = '';
-    voiceSetStatus('入力しました。内容をご確認ください。', false);
+    voiceSetStatus(list.length > 1
+      ? `Rp1〜Rp${list.length}に入力しました。内容をご確認ください。`
+      : '入力しました。内容をご確認ください。', false);
+  }
+
+  // 「クリア」と言われたとき：タップで確定するまで消さない
+  function voiceRenderClear(){
+    voiceResult.innerHTML =
+      '<div class="voice-cands">' +
+      '<button type="button" class="voice-cand voice-cand-warn" id="voiceClearYes">すべてクリアする' +
+      '<span class="vc-sub">Rpの入力内容・年齢・体重を消去します</span></button>' +
+      '</div>' +
+      '<button type="button" class="voice-retry" id="voiceRetryBtn">やめる</button>';
+    document.getElementById('voiceClearYes').addEventListener('click', voiceDoClear);
+    document.getElementById('voiceRetryBtn').addEventListener('click', () => {
+      voiceResult.innerHTML = '';
+      voiceSetStatus('タップして処方を読み上げ', false);
+    });
+    voiceSetStatus('クリアしますか？　ボタンをタップすると消去します。', false);
+  }
+
+  function voiceDoClear(){
+    const cleared = freshRpState();
+    state.div = cleared.div; state.days = cleared.days;
+    state.round = cleared.round; state.drugs = cleared.drugs;
+    rpList = [ cloneRpState(state) ];
+    activeRpIndex = 0;
+    patient.age = null;
+    patient.weight = null;
+    syncPatientUI();
+    syncChipUI('divChips','divCustom', state.div);
+    syncChipUI('dayChips','dayCustom', state.days);
+    syncChipUI('roundChips','roundCustom', state.round);
+    render();
+    voiceResult.innerHTML = '';
+    voiceSetStatus('クリアしました。', false);
   }
 
   function voiceSetStatus(msg, isError){
@@ -2425,16 +2484,59 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     voiceStatus.classList.toggle('error', !!isError);
   }
 
-  function voiceRenderCandidates(heard, digits, cands){
-    const top = cands.slice(0, 3);
+  // 「つぎ」で区切って、複数の処方（Rp）をまとめて読み上げられるようにする
+  function voiceSplitRx(text){
+    return String(text || '')
+      .split(/つぎ|ツギ|次|そして|それから|つづいて|続いて/)
+      .map(s => s.trim())
+      .filter(s => voiceNormalize(s).length > 0);
+  }
+
+  // 「クリア」などの指示かどうか（数字が主体の発話は処方入力とみなして除外する）
+  function voiceIsClearCommand(text){
+    const t = String(text || '').replace(/[\s　]/g, '');
+    if(!t) return false;
+    if(voiceNormalize(t).length >= 4) return false;
+    return /クリア|くりあ|消去|しょうきょ|消して|けして|リセット|りせっと|全部消|ぜんぶけ/.test(t);
+  }
+
+  // 各Rpの候補を組み合わせて、処方全体としての解釈候補を作る
+  function voiceComboScore(combo){
+    let s = 1;
+    for(const c of combo) s *= voiceScore(c);
+    return s;
+  }
+  function voiceCombine(lists){
+    let combos = [[]];
+    for(const cands of lists){
+      const next = [];
+      for(const combo of combos){
+        for(const c of cands.slice(0, 3)) next.push(combo.concat([c]));
+      }
+      combos = next.slice(0, 60);     // 組み合わせが増えすぎないよう上限を設ける
+    }
+    combos.sort((a, b) => voiceComboScore(b) - voiceComboScore(a));
+    return combos;
+  }
+
+  function voiceRenderCandidates(heard, digits, combos){
+    const top = combos.slice(0, 3);
     let html = `<div class="voice-heard">聞き取り：${escapeHtml(heard)}　→　数字 ${escapeHtml(digits)}</div>`;
     html += '<div class="voice-cands">';
-    top.forEach((c, i) => {
-      const drugTxt = c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ');
-      html += `<button type="button" class="voice-cand" data-i="${i}">
-        ${top.length > 1 ? `候補${i+1}：` : ''}${escapeHtml(drugTxt)}
-        <span class="vc-sub">分${c.div} ／ ${c.days}日分</span>
-      </button>`;
+    top.forEach((combo, i) => {
+      let inner;
+      if(combo.length === 1){
+        const c = combo[0];
+        inner = escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
+                `<span class="vc-sub">分${c.div} ／ ${c.days}日分</span>`;
+      } else {
+        inner = combo.map((c, j) =>
+          `Rp${j+1}　` + escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
+          `<span class="vc-sub">　分${c.div} ／ ${c.days}日分</span>`
+        ).join('');
+      }
+      html += `<button type="button" class="voice-cand" data-i="${i}">` +
+              `${top.length > 1 ? `候補${i+1}` : ''}${inner}</button>`;
     });
     html += '</div>';
     html += '<button type="button" class="voice-retry" id="voiceRetryBtn">もう一度 読み上げる</button>';
@@ -2452,13 +2554,25 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   }
 
   function voiceHandleText(alternatives){
+    // 「クリア」の指示は、数字の解析より先に判定する
+    for(const heard of alternatives){
+      if(voiceIsClearCommand(heard)){ voiceRenderClear(); return; }
+    }
     // 認識候補を順に試し、ルールどおり解釈できたものを採用する
     for(const heard of alternatives){
-      const digits = voiceNormalize(heard);
-      const cands  = voiceParse(digits);
-      if(cands.length){
-        cands.sort((a,b) => voiceScore(b) - voiceScore(a));
-        voiceRenderCandidates(heard, digits, cands);
+      const parts = voiceSplitRx(heard);
+      if(!parts.length) continue;
+      const lists = [];
+      let ok = true;
+      for(const p of parts){
+        const cands = voiceParse(voiceNormalize(p));
+        if(!cands.length){ ok = false; break; }   // 1つでも解釈できなければ全体を不採用
+        cands.sort((a, b) => voiceScore(b) - voiceScore(a));
+        lists.push(cands);
+      }
+      if(ok){
+        const digits = parts.map(p => voiceNormalize(p)).join(' ／ ');
+        voiceRenderCandidates(heard, digits, voiceCombine(lists));
         return;
       }
     }

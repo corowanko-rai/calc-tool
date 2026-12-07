@@ -1285,6 +1285,12 @@
     line-height:1.6;
   }
   .voice-cand:active{background:var(--accent); color:#fff;}
+  .voice-cand-warn{
+    border-color:var(--warn);
+    background:#fdf1ec;
+    color:var(--warn);
+  }
+  .voice-cand-warn:active{background:var(--warn); color:#fff;}
   .voice-cand .vc-sub{
     display:block;
     font-size:11px;
@@ -1336,7 +1342,9 @@
   <div id="voiceResult"></div>
   <div class="voice-help" id="voiceHelp">
     読み方：<b>1日量 → 分割数 → 日数（必ず2桁）</b><br>
-    例）7.2 / 4.8 / 分2 / 7日分 → 「ナナニ ヨンハチ ニ ゼロナナ」
+    例）7.2 / 4.8 / 分2 / 7日分 → 「ナナニ ヨンハチ ニ ゼロナナ」<br>
+    6mlなど整数は <b>「ロクゼロ」</b>（＝6.0）と2桁で<br>
+    Rpが複数 → <b>「つぎ」</b>で区切る／消すとき → <b>「クリア」</b>
   </div>
 </div>
 
