@@ -2357,12 +2357,17 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   const VOICE_KANJI = {'〇':'0','零':'0','一':'1','二':'2','三':'3','四':'4',
                        '五':'5','六':'6','七':'7','八':'8','九':'9'};
 
-  function voiceNormalize(text){
+  // 読みを数字に置き換えるところまで。数字以外の文字は残す（区切り判定に使う）
+  function voicePreNormalize(text){
     let s = String(text || '');
     s = s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
     s = s.replace(/[〇零一二三四五六七八九]/g, c => VOICE_KANJI[c]);
     for(const [k,v] of VOICE_READINGS){ s = s.split(k).join(v); }
-    return s.replace(/[^0-9]/g, '');
+    return s;
+  }
+
+  function voiceNormalize(text){
+    return voicePreNormalize(text).replace(/[^0-9]/g, '');
   }
 
   // 数字列を [1日量群, 分割数, 日数] に分解する。あり得る解釈をすべて返す。
@@ -2504,12 +2509,52 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     voiceStatus.classList.toggle('error', !!isError);
   }
 
+  // ---- 「つぎ」の区切り判定 ----
+  // 読み上げは数字だけなので、数字でも記号でもない語が出てきたら
+  // それは「つぎ」（またはその誤認識）とみなす。
+  // 「次」は「月」「突き」などに誤認識されることが実機で確認されているため。
+  const VOICE_SEP = '\u0001';
+  const VOICE_NEXT_WORDS = [
+    'それから','つづいて','続いて','そして',
+    'つぎ','ツギ','次ぎ','次','つづき','続き',
+    '月','つき','ツキ','突き','付き','着き','継ぎ','尽き','過ぎ','すぎ','スギ'
+  ].sort((a, b) => b.length - a.length);   // 長い語から置き換える
+  // 数字の飾り（単位・記号）。これだけなら区切りとはみなさず、前後の数字をつなげる
+  const VOICE_GLUE_WORDS = ['ミリリットル','ミリ','日分','ブン','ぶん','です','ます',
+                            'ml','mL','ML','cc','分','日','本','回'];
+  const VOICE_GLUE_CHARS = /[\s　、。,.\-－ー―‐/／・:：;；()（）「」]/g;
+
+  // 読み上げを「数字のかたまり」と「区切り」に分解する
+  function voiceTokenize(text){
+    let s = String(text || '');
+    for(const w of VOICE_NEXT_WORDS)  s = s.split(w).join(VOICE_SEP);
+    for(const w of VOICE_GLUE_WORDS)  s = s.split(w).join('');
+    // 長音を消す前に読みを数字へ（「キュー」＝9 を壊さないため）
+    s = voicePreNormalize(s).replace(VOICE_GLUE_CHARS, '');
+
+    const parts = [];
+    let cur = '', lead = false, tail = false, sawDigit = false, onlySep = s.length > 0;
+    for(const ch of s){
+      if(ch >= '0' && ch <= '9'){
+        cur += ch; sawDigit = true; tail = false; onlySep = false;
+      } else {
+        if(ch !== VOICE_SEP) onlySep = false;
+        if(cur){ parts.push(cur); cur = ''; }
+        else if(!sawDigit) lead = true;
+        tail = true;
+      }
+    }
+    if(cur) parts.push(cur);
+    return {
+      parts,
+      lead: lead && parts.length > 0,
+      tail: (tail && parts.length > 0) || onlySep   // 「つぎ」だけで終わった発話も待機にする
+    };
+  }
+
   // 「つぎ」で区切って、複数の処方（Rp）をまとめて読み上げられるようにする
   function voiceSplitRx(text){
-    return String(text || '')
-      .split(/つぎ|ツギ|次|そして|それから|つづいて|続いて/)
-      .map(s => s.trim())
-      .filter(s => voiceNormalize(s).length > 0);
+    return voiceTokenize(text).parts;
   }
 
   // 「クリア」などの指示かどうか（数字が主体の発話は処方入力とみなして除外する）
@@ -2577,11 +2622,11 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
 
   // 「次」で終わったか（続きを待つべきか）を判定する
   function voiceEndsWithNext(text){
-    return /(つぎ|ツギ|次|そして|それから|つづいて|続いて)[\s　、,。]*$/.test(String(text || '').trim());
+    return voiceTokenize(text).tail;
   }
   // 「次」で始まったか（今のRpを残して追加すべきか）を判定する
   function voiceStartsWithNext(text){
-    return /^[\s　、]*(つぎ|ツギ|次|そして|それから|つづいて|続いて)/.test(String(text || ''));
+    return voiceTokenize(text).lead;
   }
 
   let voiceSegments    = [];     // 「次」で区切られた処方の断片を順にためる
@@ -2616,11 +2661,10 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       for(const alt of alternatives){
         const parts = voiceSplitRx(alt);
         if(!parts.length) continue;
-        const lists = voiceParseSegments(parts);
-        if(lists){
+        const r = voiceParseWithFallback(parts);
+        if(r){
           voiceResetBuffer();
-          voiceRenderCandidates(alt, parts.map(p => voiceNormalize(p)).join(' ／ '),
-                                voiceCombine(lists), append);
+          voiceRenderCandidates(alt, r.parts.join(' ／ '), voiceCombine(r.lists), append);
           return;
         }
       }
@@ -2631,6 +2675,19 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     // 「次」で分けて読み上げた場合は、ためた断片と合わせて確定する
     voiceSegments = voiceSegments.concat(voiceSplitRx(heard));
     voiceFinalize();
+  }
+
+  // 区切って解釈 → だめなら区切り無しでもう一度試す。
+  // 「月」などを誤って区切りと判定してしまった場合の保険。
+  function voiceParseWithFallback(parts){
+    let lists = voiceParseSegments(parts);
+    if(lists) return { parts, lists };
+    if(parts.length > 1){
+      const merged = [parts.join('')];
+      lists = voiceParseSegments(merged);
+      if(lists) return { parts: merged, lists };
+    }
+    return null;
   }
 
   // 各断片を解析する。1つでも解釈できなければ null を返す（部分的には入力しない）
@@ -2658,11 +2715,10 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     const append = voiceAppendMode;
     voiceResetBuffer();
     if(!segs.length){ voiceFail(''); return; }
-    const lists = voiceParseSegments(segs);
-    if(!lists){ voiceFail(segs.join(' 次 ')); return; }
-    voiceRenderCandidates(segs.join(' 次 '),
-      segs.map(p => voiceNormalize(p)).join(' ／ '),
-      voiceCombine(lists), append);
+    const r = voiceParseWithFallback(segs);
+    if(!r){ voiceFail(segs.join(' 次 ')); return; }
+    voiceRenderCandidates(segs.join(' 次 '), r.parts.join(' ／ '),
+      voiceCombine(r.lists), append);
   }
 
   // 解釈できなかったとき → 入力欄には一切触れない
