@@ -274,7 +274,9 @@ section{
   background:var(--paper);color:var(--ink);
 }
 .jar-manage-row input[readonly]{background:transparent;border-color:transparent;color:var(--ink);}
-.cfg-info{font-size:11px;color:var(--ink-soft);margin:2px 2px 6px;}
+.cfg-info{font-size:11px;color:var(--ink-soft);margin:2px 2px 6px;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;}
+.admin-link{display:block;font-size:12.5px;font-weight:700;color:var(--accent-deep);margin:2px 2px 8px;}
+.admin-link[hidden]{display:none;}
 .jar-manage-row .jar-cap-unit{font-size:12px;color:var(--ink-soft);flex:0 0 auto;}
 .jar-manage-row .jar-del-btn{
   flex:0 0 auto;width:30px;height:30px;border-radius:7px;
@@ -361,6 +363,7 @@ section{
     <div class="modal-sub" id="jarSubTitle">壺の構成</div>
     <div id="invList"></div>
     <div id="cfgInfo" class="cfg-info"></div>
+    <a id="adminLink" class="admin-link" href="admin.html" hidden>管理者用画面（壺設定ファイルの作成）を開く</a>
     <div id="jarEditTools">
       <div class="jar-add-row">
         <input type="text" id="newJarLabelInput" placeholder="呼称（空欄なら自動）">
@@ -804,6 +807,7 @@ const el = {
   jarMgmtMsg: document.getElementById('jarMgmtMsg'),
   jarSubTitle: document.getElementById('jarSubTitle'),
   cfgInfo: document.getElementById('cfgInfo'),
+  adminLink: document.getElementById('adminLink'),
   jarEditTools: document.getElementById('jarEditTools'),
   resetJarsBtn: document.getElementById('resetJarsBtn'),
   presetEditList: document.getElementById('presetEditList'),
@@ -1277,8 +1281,20 @@ el.addPresetBtn.addEventListener('click', () => {
 });
 
 el.openSettings.addEventListener('click', () => { el.modalOverlay.classList.add('show'); });
-el.closeSettings.addEventListener('click', () => { el.modalOverlay.classList.remove('show'); });
-el.modalOverlay.addEventListener('click', e => { if (e.target === el.modalOverlay) el.modalOverlay.classList.remove('show'); });
+function closeSettingsModal() { el.modalOverlay.classList.remove('show'); el.adminLink.hidden = true; }
+el.closeSettings.addEventListener('click', closeSettingsModal);
+
+// 隠し入口：「共通設定 v○」の文字を3秒以内に5回タップすると、管理者用画面へのリンクが出る
+(function () {
+  let taps = 0, timer = null;
+  el.cfgInfo.addEventListener('click', () => {
+    taps += 1;
+    clearTimeout(timer);
+    timer = setTimeout(() => { taps = 0; }, 3000);
+    if (taps >= 5) { taps = 0; el.adminLink.hidden = false; }
+  });
+})();
+el.modalOverlay.addEventListener('click', e => { if (e.target === el.modalOverlay) closeSettingsModal(); });
 
 /* ============================================================
    イベント登録
