@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>壺設定ファイル作成（管理者用）</title>
+<style>
+:root{
+  --ink:#1c2b2e;--ink-soft:#4b5d60;--paper:#f6f4ee;--panel:#fff;--line:#dcd6c8;
+  --accent:#0f6b5c;--accent-soft:#e3efe9;--accent-deep:#0a4a40;--warn:#b5482c;--warn-soft:#f7e6e0;
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;background:var(--paper);color:var(--ink);
+  font-family:"Noto Sans JP","IPAexGothic",-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;
+  -webkit-text-size-adjust:100%;}
+.app{max-width:640px;margin:0 auto;padding-bottom:40px;}
+header{background:var(--accent-deep);color:#fff;padding:12px 16px;position:sticky;top:0;z-index:5;}
+header h1{font-size:16px;margin:0;}
+header p{font-size:11.5px;margin:3px 0 0;opacity:.85;}
+section{background:var(--panel);margin:10px 12px;border:1px solid var(--line);border-radius:10px;padding:14px;}
+h2{font-size:13px;margin:0 0 10px;color:var(--ink-soft);letter-spacing:.03em;}
+.note{font-size:12px;color:var(--ink-soft);line-height:1.6;margin:0 0 8px;}
+.status{font-size:12.5px;padding:8px 10px;border-radius:8px;margin-bottom:8px;}
+.status.ok{background:var(--accent-soft);color:var(--accent-deep);}
+.status.ng{background:var(--warn-soft);color:var(--warn);}
+.hdr,.row{display:grid;grid-template-columns:1fr 78px 28px 28px 28px;gap:5px;align-items:center;}
+.hdr{font-size:11px;color:var(--ink-soft);font-weight:700;margin-bottom:4px;padding:0 2px;}
+.row{margin-bottom:6px;}
+.row .meta{grid-column:1 / -1;font-size:10.5px;color:var(--ink-soft);font-family:var(--mono);margin:-2px 2px 2px;}
+input[type=text],input[type=number]{width:100%;border:1px solid var(--line);border-radius:7px;padding:8px 7px;font-size:14px;background:var(--paper);color:var(--ink);font-family:inherit;}
+input[type=number]{font-family:var(--mono);text-align:right;}
+input.bad{border-color:var(--warn);background:var(--warn-soft);}
+.ib{width:28px;height:34px;border:1px solid var(--line);background:#fff;border-radius:7px;font-size:13px;cursor:pointer;padding:0;color:var(--ink-soft);}
+.ib.del{color:var(--warn);}
+.ib:disabled{opacity:.25;cursor:default;}
+.errs{font-size:12px;color:var(--warn);margin:4px 0 0;line-height:1.6;}
+.btn{border:none;border-radius:9px;padding:10px 14px;font-size:13.5px;font-weight:700;cursor:pointer;}
+.btn-primary{background:var(--accent-deep);color:#fff;}
+.btn-primary:disabled{opacity:.35;cursor:default;}
+.btn-outline{background:#fff;border:1.5px solid var(--line);color:var(--ink-soft);}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
+.field{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:13.5px;}
+.field input[type=number]{width:90px;}
+.toggle-line{display:flex;align-items:flex-start;gap:10px;font-size:13px;line-height:1.5;margin:4px 0;}
+.toggle-line input{margin-top:3px;}
+.diff{font-size:12.5px;line-height:1.7;}
+.diff .add{color:var(--accent-deep);} .diff .rem{color:var(--warn);} .diff .chg{color:#7a5a00;}
+pre{background:#1c2b2e;color:#e8efe9;border-radius:8px;padding:10px;font-size:12px;line-height:1.5;overflow-x:auto;font-family:var(--mono);margin:0;white-space:pre;}
+ol{margin:6px 0 0;padding-left:20px;font-size:12.5px;line-height:1.8;color:var(--ink-soft);}
+details summary{font-size:12.5px;color:var(--accent-deep);font-weight:700;cursor:pointer;}
+textarea{width:100%;min-height:90px;border:1px solid var(--line);border-radius:7px;padding:8px;font-family:var(--mono);font-size:12px;margin-top:6px;}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--accent-deep);color:#fff;padding:9px 16px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;}
+.toast.show{opacity:1;}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>壺設定ファイル作成（管理者用）</h1>
+    <p>全員共通の壺構成を、書式ミスなく作るための画面です。ここで変更しても、まだ誰の端末にも反映されません。</p>
+  </header>
+
+  <section>
+    <h2>① 現在公開中の設定</h2>
+    <div id="loadStatus" class="status">読み込み中…</div>
+    <details>
+      <summary>自動で読み込めない時：現在のjars-config.jsonを貼り付けて読み込む</summary>
+      <textarea id="pasteArea" placeholder="GitHub上のjars-config.jsonの中身を貼り付け"></textarea>
+      <div class="btns"><button class="btn btn-outline" id="pasteLoadBtn">貼り付けた内容を読み込む</button></div>
+    </details>
+  </section>
+
+  <section>
+    <h2>② 壺の構成</h2>
+    <p class="note">「最大内容量」は呼称ではなく、<b>実際に入る量（g）</b>です（例：120g壺 → 100）。上から順にアプリの壺ボタンが並びます。</p>
+    <div class="hdr"><span>呼称</span><span>最大内容量(g)</span><span></span><span></span><span></span></div>
+    <div id="rows"></div>
+    <div class="btns">
+      <button class="btn btn-outline" id="addRowBtn">＋ 壺を追加</button>
+      <button class="btn btn-outline" id="sortBtn">容量の小さい順に並べる</button>
+    </div>
+    <div id="errs" class="errs"></div>
+  </section>
+
+  <section>
+    <h2>③ 各端末での編集</h2>
+    <label class="toggle-line">
+      <input type="checkbox" id="allowLocal">
+      <span>各自が自分の端末で<b>自分用の壺を追加できるようにする</b>（共通の壺は変更不可のまま）。<br>
+      <span class="note">チェックなし＝全員が共通構成に統一（在庫のON/OFFのみ各自で変更可）</span></span>
+    </label>
+    <div class="field"><label for="ver">公開する版番号</label><input type="number" id="ver" min="1" step="1"></div>
+    <p class="note" id="verNote"></p>
+  </section>
+
+  <section>
+    <h2>④ 変更内容の確認</h2>
+    <div id="diff" class="diff"></div>
+  </section>
+
+  <section>
+    <h2>⑤ 出力（jars-config.json）</h2>
+    <pre id="out">—</pre>
+    <div class="btns">
+      <button class="btn btn-primary" id="copyBtn" disabled>コピーする</button>
+      <button class="btn btn-outline" id="dlBtn" disabled>ファイルとして保存</button>
+    </div>
+    <ol>
+      <li>GitHubでアプリのリポジトリを開き、<b>jars-config.json</b> をクリック</li>
+      <li>右上の鉛筆アイコン（Edit）をクリック</li>
+      <li>中身を<b>すべて選択して削除</b>し、コピーした内容を<b>貼り付け</b></li>
+      <li>「Commit changes」で保存（数分後に全員へ反映されます）</li>
+    </ol>
+    <p class="note" style="margin-top:8px">※ 保存直後はGitHub Pagesの更新に数分かかります。この画面を開き直して「現在公開中の設定」の版番号が上がっていれば反映済みです。</p>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+const MAX_JAR_TYPES = 20;
+const DEFAULT_JARS = [
+  { id: 'J10',  label: '12g壺',  cap: 10  },
+  { id: 'J20',  label: '25g壺',  cap: 20  },
+  { id: 'J30',  label: '34g壺',  cap: 30  },
+  { id: 'J50',  label: '60g壺',  cap: 50  },
+  { id: 'J100', label: '120g壺', cap: 100 },
+];
+
+const $ = id => document.getElementById(id);
+let loaded = null;            // 現在公開中の設定 { version, allowLocalEdit, jars }
+let rows = [];                // 編集中の行 { id, label, cap(文字列) }
+let rowSeq = 0;
+
+function round1(x) { return Math.round((x + (x >= 0 ? 1e-9 : -1e-9)) * 10) / 10; }
+function newId() { rowSeq++; return 'J' + Date.now().toString(36).slice(-5) + rowSeq; }
+
+// アプリ本体と同じ基準で読み込んだ設定を検証する
+function sanitizeConfig(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const version = Number(raw.version);
+  if (!Number.isFinite(version)) return null;
+  if (!Array.isArray(raw.jars) || raw.jars.length === 0 || raw.jars.length > MAX_JAR_TYPES) return null;
+  const seen = new Set(), jars = [];
+  for (const j of raw.jars) {
+    if (!j || typeof j.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(j.id) || seen.has(j.id)) return null;
+    const cap = round1(parseFloat(j.cap));
+    if (!isFinite(cap) || cap <= 0 || cap > 100000) return null;
+    const label = (typeof j.label === 'string' ? j.label.trim().slice(0, 30) : '') || `${cap}g壺`;
+    seen.add(j.id); jars.push({ id: j.id, label, cap });
+  }
+  return { version, allowLocalEdit: raw.allowLocalEdit === true, jars };
+}
+
+function setStatus(msg, ok) { const s = $('loadStatus'); s.textContent = msg; s.className = 'status ' + (ok ? 'ok' : 'ng'); }
+
+function applyLoaded(cfg, srcText) {
+  loaded = cfg;
+  rows = cfg.jars.map(j => ({ id: j.id, label: j.label, cap: String(j.cap) }));
+  $('allowLocal').checked = cfg.allowLocalEdit;
+  $('ver').value = cfg.version + 1;
+  $('verNote').textContent = `現在公開中は v${cfg.version} です。変更を公開する時は、それより大きい番号にします（自動で +1 にしています）。`;
+  setStatus(`${srcText}：版番号 v${cfg.version}／壺 ${cfg.jars.length}種類／各端末での追加 ${cfg.allowLocalEdit ? '許可' : '不可（共通構成に統一）'}`, true);
+  renderAll();
+}
+
+async function loadCurrent() {
+  try {
+    const res = await fetch('jars-config.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error('http ' + res.status);
+    const cfg = sanitizeConfig(await res.json());
+    if (!cfg) throw new Error('invalid');
+    applyLoaded(cfg, '公開中の設定を読み込みました');
+  } catch (e) {
+    loaded = null;
+    rows = DEFAULT_JARS.map(j => ({ id: j.id, label: j.label, cap: String(j.cap) }));
+    $('ver').value = '';
+    $('verNote').textContent = '現在の設定を読み込めませんでした。GitHub上のjars-config.jsonに書かれている version を確認し、それより大きい番号を入力してください。';
+    setStatus('現在の設定を自動で読み込めませんでした（既定の5種類から編集できます）。下の「貼り付けて読み込む」も使えます。', false);
+    renderAll();
+  }
+}
+
+/* ---------- 検証 ---------- */
+function validate() {
+  const errs = [];
+  const rowErr = rows.map(r => ({ label: false, cap: false }));
+  if (rows.length === 0) errs.push('壺が1つもありません。');
+  if (rows.length > MAX_JAR_TYPES) errs.push(`壺は最大${MAX_JAR_TYPES}種類までです。`);
+  rows.forEach((r, i) => {
+    const cap = round1(parseFloat(r.cap));
+    if (!isFinite(cap) || cap <= 0 || cap > 100000) { rowErr[i].cap = true; errs.push(`${i + 1}行目：最大内容量は0より大きい数値で入力してください。`); }
+    if (r.label.trim().length > 30) { rowErr[i].label = true; errs.push(`${i + 1}行目：呼称は30文字以内にしてください。`); }
+  });
+  const ver = Number($('ver').value);
+  if (!Number.isInteger(ver) || ver < 1) errs.push('版番号は1以上の整数を入力してください。');
+  else if (loaded && ver <= loaded.version) errs.push(`版番号は、現在公開中の v${loaded.version} より大きい番号にしてください。`);
+  return { errs, rowErr };
+}
+
+function currentJars() {
+  return rows.map(r => {
+    const cap = round1(parseFloat(r.cap));
+    return { id: r.id, label: r.label.trim() || `${cap}g壺`, cap };
+  });
+}
+
+/* ---------- 描画 ---------- */
+function renderRows(rowErr) {
+  const box = $('rows'); box.innerHTML = '';
+  rows.forEach((r, i) => {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('input'); lab.type = 'text'; lab.value = r.label; lab.maxLength = 60;
+    lab.placeholder = '呼称（空欄なら自動）'; if (rowErr[i].label) lab.classList.add('bad');
+    lab.addEventListener('input', () => { r.label = lab.value; refresh(); });
+    const cap = document.createElement('input'); cap.type = 'number'; cap.step = '0.1'; cap.min = '0.1'; cap.value = r.cap;
+    cap.inputMode = 'decimal'; if (rowErr[i].cap) cap.classList.add('bad');
+    cap.addEventListener('input', () => { r.cap = cap.value; refresh(); });
+    const up = btn('↑', 'ib', () => move(i, -1)); up.disabled = i === 0; up.setAttribute('aria-label', '上へ');
+    const dn = btn('↓', 'ib', () => move(i, 1)); dn.disabled = i === rows.length - 1; dn.setAttribute('aria-label', '下へ');
+    const del = btn('×', 'ib del', () => removeRow(i)); del.disabled = rows.length <= 1; del.setAttribute('aria-label', '削除');
+    const meta = document.createElement('div'); meta.className = 'meta';
+    meta.textContent = 'id: ' + r.id + (loaded && loaded.jars.some(j => j.id === r.id) ? '' : '（新規）');
+    row.append(lab, cap, up, dn, del, meta);
+    box.appendChild(row);
+  });
+  $('addRowBtn').disabled = rows.length >= MAX_JAR_TYPES;
+}
+function btn(text, cls, fn) { const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; b.addEventListener('click', fn); return b; }
+function move(i, d) { const j = i + d; if (j < 0 || j >= rows.length) return; [rows[i], rows[j]] = [rows[j], rows[i]]; renderAll(); }
+function removeRow(i) {
+  if (rows.length <= 1) return;
+  const r = rows[i];
+  if (!confirm(`「${r.label || r.cap + 'g壺'}」を削除します。よろしいですか？`)) return;
+  rows.splice(i, 1); renderAll();
+}
+
+function renderDiff(jars, allow) {
+  const box = $('diff'); box.innerHTML = '';
+  if (!loaded) { box.textContent = '現在の設定を読み込めていないため、差分は表示できません。'; return; }
+  const lines = [];
+  const oldMap = new Map(loaded.jars.map(j => [j.id, j]));
+  const newIds = new Set(jars.map(j => j.id));
+  jars.forEach(j => {
+    const o = oldMap.get(j.id);
+    if (!o) lines.push(['add', `＋ 追加：${j.label}（最大${j.cap}g）`]);
+    else if (o.label !== j.label || o.cap !== j.cap) lines.push(['chg', `✎ 変更：${o.label}（${o.cap}g） → ${j.label}（${j.cap}g）`]);
+  });
+  loaded.jars.forEach(o => { if (!newIds.has(o.id)) lines.push(['rem', `－ 削除：${o.label}（最大${o.cap}g）`]); });
+  const oldOrder = loaded.jars.filter(o => newIds.has(o.id)).map(o => o.id).join();
+  const newOrder = jars.filter(j => oldMap.has(j.id)).map(j => j.id).join();
+  if (oldOrder !== newOrder) lines.push(['chg', '✎ 並び順を変更']);
+  if (allow !== loaded.allowLocalEdit) lines.push(['chg', `✎ 各端末での壺の追加：${loaded.allowLocalEdit ? '許可' : '不可'} → ${allow ? '許可' : '不可'}`]);
+  if (lines.length === 0) { box.textContent = '現在公開中の設定から変更はありません。'; return; }
+  lines.forEach(([c, t]) => { const d = document.createElement('div'); d.className = c; d.textContent = t; box.appendChild(d); });
+}
+
+function buildJson(jars, allow, ver) {
+  const lines = jars.map(j => `    { "id": ${JSON.stringify(j.id)}, "label": ${JSON.stringify(j.label)}, "cap": ${j.cap} }`);
+  return `{\n  "version": ${ver},\n  "allowLocalEdit": ${allow},\n  "jars": [\n${lines.join(',\n')}\n  ]\n}\n`;
+}
+
+let currentOutput = '';
+function refresh() {
+  const { errs, rowErr } = validate();
+  $('errs').innerHTML = '';
+  errs.forEach(e => { const d = document.createElement('div'); d.textContent = '⚠ ' + e; $('errs').appendChild(d); });
+  rows.forEach((r, i) => {
+    const inputs = $('rows').children[i]; if (!inputs) return;
+    inputs.children[0].classList.toggle('bad', rowErr[i].label);
+    inputs.children[1].classList.toggle('bad', rowErr[i].cap);
+  });
+  const ok = errs.length === 0;
+  const allow = $('allowLocal').checked;
+  if (ok) {
+    const jars = currentJars();
+    currentOutput = buildJson(jars, allow, Number($('ver').value));
+    $('out').textContent = currentOutput;
+    renderDiff(jars, allow);
+  } else {
+    currentOutput = '';
+    $('out').textContent = '入力に誤りがあります。上の ⚠ を直すと表示されます。';
+    $('diff').textContent = '—';
+  }
+  $('copyBtn').disabled = !ok; $('dlBtn').disabled = !ok;
+}
+function renderAll() { renderRows(validate().rowErr); refresh(); }
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1800); }
+
+/* ---------- イベント ---------- */
+$('addRowBtn').addEventListener('click', () => { if (rows.length < MAX_JAR_TYPES) { rows.push({ id: newId(), label: '', cap: '' }); renderAll(); } });
+$('sortBtn').addEventListener('click', () => { rows.sort((a, b) => (parseFloat(a.cap) || 0) - (parseFloat(b.cap) || 0)); renderAll(); });
+$('allowLocal').addEventListener('change', refresh);
+$('ver').addEventListener('input', refresh);
+$('copyBtn').addEventListener('click', async () => {
+  if (!currentOutput) return;
+  try { await navigator.clipboard.writeText(currentOutput); toast('コピーしました'); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = currentOutput; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); toast('コピーしました'); } catch (e2) { toast('コピーできませんでした。上の枠から手動でコピーしてください'); }
+    ta.remove();
+  }
+});
+$('dlBtn').addEventListener('click', () => {
+  if (!currentOutput) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([currentOutput], { type: 'application/json' }));
+  a.download = 'jars-config.json'; a.click(); URL.revokeObjectURL(a.href);
+});
+$('pasteLoadBtn').addEventListener('click', () => {
+  try {
+    const cfg = sanitizeConfig(JSON.parse($('pasteArea').value));
+    if (!cfg) throw new Error('invalid');
+    applyLoaded(cfg, '貼り付けた設定を読み込みました');
+  } catch (e) { setStatus('貼り付けた内容が正しいjars-config.jsonではありません。書式を確認してください。', false); }
+});
+
+loadCurrent();
+</script>
+</body>
+</html>

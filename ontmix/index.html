@@ -260,6 +260,45 @@ section{
   background:#fff;transition:left .15s;
 }
 .toggle.on .knob{left:20px;}
+.jar-manage-row{
+  display:flex;align-items:center;gap:6px;
+  padding:8px 4px;border-bottom:1px solid var(--line);
+}
+.jar-manage-row .jar-label-input{
+  flex:1 1 auto;min-width:0;border:1px solid var(--line);border-radius:7px;
+  padding:7px 8px;font-size:13px;background:var(--paper);color:var(--ink);
+}
+.jar-manage-row .jar-cap-input{
+  flex:0 0 68px;border:1px solid var(--line);border-radius:7px;
+  padding:7px 6px;font-size:13px;font-family:var(--mono);text-align:right;
+  background:var(--paper);color:var(--ink);
+}
+.jar-manage-row input[readonly]{background:transparent;border-color:transparent;color:var(--ink);}
+.cfg-info{font-size:11px;color:var(--ink-soft);margin:2px 2px 6px;}
+.jar-manage-row .jar-cap-unit{font-size:12px;color:var(--ink-soft);flex:0 0 auto;}
+.jar-manage-row .jar-del-btn{
+  flex:0 0 auto;width:30px;height:30px;border-radius:7px;
+  border:1px solid var(--line);background:#fff;color:var(--warn);
+  font-size:15px;cursor:pointer;line-height:1;
+}
+.jar-manage-row .jar-del-btn:disabled{opacity:.25;cursor:default;}
+.jar-add-row{display:flex;gap:6px;margin:8px 0 6px;}
+.jar-add-row input{
+  border:1px solid var(--line);border-radius:7px;padding:7px 8px;font-size:13px;
+  background:var(--paper);color:var(--ink);
+}
+.jar-add-row input#newJarLabelInput{flex:1 1 auto;min-width:0;}
+.jar-add-row input#newJarCapInput{flex:0 0 92px;font-family:var(--mono);}
+.jar-add-row button{
+  flex:0 0 auto;border:none;background:var(--accent-deep);color:#fff;
+  border-radius:7px;padding:0 12px;font-size:12.5px;font-weight:700;cursor:pointer;
+}
+.jar-mgmt-msg{color:var(--warn);font-size:12px;min-height:14px;margin:0 2px 6px;}
+.jar-reset-btn{
+  width:100%;padding:8px;border-radius:8px;border:1px dashed var(--line);
+  background:transparent;color:var(--ink-soft);font-size:12.5px;font-weight:600;
+  cursor:pointer;margin-bottom:4px;
+}
 .preset-edit-row{display:flex;gap:6px;margin-bottom:6px;}
 .preset-edit-row input{
   flex:1;border:1px solid var(--line);border-radius:7px;padding:7px 8px;font-size:13px;
@@ -319,8 +358,18 @@ section{
 <div class="modal-overlay" id="modalOverlay">
   <div class="modal">
     <h2>設定</h2>
-    <div class="modal-sub">壺の在庫</div>
+    <div class="modal-sub" id="jarSubTitle">壺の構成</div>
     <div id="invList"></div>
+    <div id="cfgInfo" class="cfg-info"></div>
+    <div id="jarEditTools">
+      <div class="jar-add-row">
+        <input type="text" id="newJarLabelInput" placeholder="呼称（空欄なら自動）">
+        <input type="number" id="newJarCapInput" placeholder="最大内容量g" step="0.1" min="0">
+        <button id="addJarBtn">＋ 壺を追加</button>
+      </div>
+      <div id="jarMgmtMsg" class="jar-mgmt-msg"></div>
+      <button class="jar-reset-btn" id="resetJarsBtn">壺の設定を共通設定に戻す</button>
+    </div>
     <div class="modal-sub">薬剤名プリセット</div>
     <div id="presetEditList"></div>
     <div class="preset-edit-row">
@@ -380,9 +429,9 @@ const Store = {
 };
 
 /* ============================================================
-   コアロジック（仕様書 v1.3）
+   コアロジック（仕様書 v1.3 + 壺サイズのカスタム設定対応）
    ============================================================ */
-const JARS = [
+const DEFAULT_JARS = [
   { id: 'J10',  label: '12g壺',  cap: 10  },
   { id: 'J20',  label: '25g壺',  cap: 20  },
   { id: 'J30',  label: '34g壺',  cap: 30  },
@@ -390,9 +439,36 @@ const JARS = [
   { id: 'J100', label: '120g壺', cap: 100 },
 ];
 const UNIFORM_EXTRA_LIMIT = { normal: 1, shortage: 3 };
+const MAX_JAR_TYPES = 20; // 画面表示・計算量の都合上の上限
 
 function round1(x) {
   return Math.round((x + (x >= 0 ? 1e-9 : -1e-9)) * 10) / 10;
+}
+
+// innerHTML に文字列を埋め込む際の無害化（呼称・薬剤名に <, & などが入っても安全に表示する）
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// ---------- 壺IDの生成（ユーザーが追加する壺に一意なIDを振る） ----------
+let _jarIdSeq = 0;
+function genJarId() {
+  _jarIdSeq += 1;
+  return 'L' + Date.now().toString(36) + _jarIdSeq.toString(36) + Math.random().toString(36).slice(2, 5);
+}
+
+// ---------- 壺の新規追加・編集フォームの入力値バリデーション ----------
+function validateJarInput(label, capRaw) {
+  const cap = round1(parseFloat(capRaw));
+  if (!isFinite(cap) || cap <= 0) {
+    return { ok: false, error: '最大内容量は0より大きい数値で入力してください。' };
+  }
+  if (cap > 100000) {
+    return { ok: false, error: '最大内容量が大きすぎます。' };
+  }
+  const trimmed = (label || '').trim();
+  const finalLabel = trimmed || `${cap}g壺`;
+  return { ok: true, cap, label: finalLabel };
 }
 
 // ---------- 単一種のみの壺構成を列挙 ----------
@@ -457,12 +533,13 @@ function sameComposition(a, b) {
 }
 
 // 使用する壺の種類は最大2種類までに制限した最適化
-function optimizeJars(T, inventoryIds, shortageMode) {
-  const allowed = JARS.filter(j => inventoryIds.has(j.id));
-  if (allowed.length === 0) return { error: 'NO_INVENTORY' };
+// allowed: 在庫のある壺定義の配列 [{id,label,cap}, ...]（state.jarsから在庫フィルタ済みのものを渡す）
+function optimizeJars(T, allowed, shortageMode) {
+  if (!allowed || allowed.length === 0) return { error: 'NO_INVENTORY' };
   if (T <= 0) return { error: 'NO_AMOUNT' };
 
   const allCandidates = enumerateSingleType(T, allowed).concat(enumeratePairType(T, allowed));
+  if (allCandidates.length === 0) return { error: 'NO_INVENTORY' };
 
   const wasteMin = Math.min(...allCandidates.map(c => c.waste));
   const S = allCandidates.filter(c => c.waste === wasteMin);
@@ -497,8 +574,8 @@ function optimizeJars(T, inventoryIds, shortageMode) {
   return { final, candidateB, candidateC };
 }
 
-function compositionFromManualSelection(jarCounts) {
-  const composition = JARS.filter(j => (jarCounts[j.id] || 0) > 0)
+function compositionFromManualSelection(jarCounts, allJars) {
+  const composition = allJars.filter(j => (jarCounts[j.id] || 0) > 0)
     .map(j => ({ id: j.id, label: j.label, cap: j.cap, count: jarCounts[j.id] }))
     .sort((a, b) => b.cap - a.cap);
   const jars = composition.reduce((s, c) => s + c.count, 0);
@@ -600,23 +677,104 @@ const MAX_DRUGS = 6;
 
 let state = {
   drugs: [ { name: '', amount: null }, { name: '', amount: null } ],
-  inventory: { J10: true, J20: true, J30: true, J50: true, J100: true },
+  jars: DEFAULT_JARS.map(j => ({ ...j })), // ユーザーが追加・編集・削除できる可変の壺リスト
+  inventory: Object.fromEntries(DEFAULT_JARS.map(j => [j.id, true])),
   shortageMode: false,
   presets: [...DEFAULT_PRESETS],
-  jarCounts: { J10: 0, J20: 0, J30: 0, J50: 0, J100: 0 },
+  jarCounts: Object.fromEntries(DEFAULT_JARS.map(j => [j.id, 0])),
   lastResult: null,
+  // 共通の壺設定（jars-config.json）の状態。取得できるまでは「共通設定＝既定5種類・編集不可」として扱う
+  cfg: { version: null, allowLocalEdit: false, sharedIds: DEFAULT_JARS.map(j => j.id), baseJars: DEFAULT_JARS.map(j => ({ ...j })) },
 };
+// loadState() が失敗・タイムアウトしても、この既定値（state.jarsから生成済み）で
+// inventory/jarCountsのキーは一致しているため、安全に起動できる。
+
+// state.jars の内容に合わせて inventory / jarCounts のキーを同期する
+// （新規追加された壺にはデフォルトでON・0本、削除された壺のキーは取り除く）
+function ensureJarMaps() {
+  const ids = new Set(state.jars.map(j => j.id));
+  state.jars.forEach(j => {
+    if (!(j.id in state.inventory)) state.inventory[j.id] = true;
+    if (!(j.id in state.jarCounts)) state.jarCounts[j.id] = 0;
+  });
+  Object.keys(state.inventory).forEach(id => { if (!ids.has(id)) delete state.inventory[id]; });
+  Object.keys(state.jarCounts).forEach(id => { if (!ids.has(id)) delete state.jarCounts[id]; });
+}
+function resetJarCounts() {
+  const next = {};
+  state.jars.forEach(j => { next[j.id] = 0; });
+  state.jarCounts = next;
+}
 
 /* ============================================================
    永続化
    ============================================================ */
 async function loadState() {
+  const jars = await Store.get('ontmix:jars', null);
+  if (Array.isArray(jars) && jars.length > 0) state.jars = jars;
   const inv = await Store.get('ontmix:inventory', null);
   if (inv) state.inventory = inv;
   const sm = await Store.get('ontmix:shortageMode', null);
   if (sm !== null) state.shortageMode = sm;
   const presets = await Store.get('ontmix:presets', null);
   if (presets) state.presets = presets;
+  const cfg = await Store.get('ontmix:cfg', null);
+  if (cfg && Array.isArray(cfg.sharedIds) && Array.isArray(cfg.baseJars)) state.cfg = cfg;
+  ensureJarMaps();
+}
+function saveJars() { Store.set('ontmix:jars', state.jars); }
+function saveCfg() { Store.set('ontmix:cfg', state.cfg); }
+
+/* ============================================================
+   共通の壺設定（jars-config.json）
+   管理者がGitHub上のこのファイルを書き換えると、全員の端末に反映される。
+   ============================================================ */
+// 外部ファイルの内容は信頼せず、形式・値を厳密に検証してから使う（不正なら null）
+function sanitizeConfig(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const version = Number(raw.version);
+  if (!Number.isFinite(version)) return null;
+  if (!Array.isArray(raw.jars) || raw.jars.length === 0 || raw.jars.length > MAX_JAR_TYPES) return null;
+  const seen = new Set();
+  const jars = [];
+  for (const j of raw.jars) {
+    if (!j || typeof j.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(j.id) || seen.has(j.id)) return null;
+    const v = validateJarInput(typeof j.label === 'string' ? j.label.slice(0, 30) : '', j.cap);
+    if (!v.ok) return null;
+    seen.add(j.id);
+    jars.push({ id: j.id, label: v.label, cap: v.cap });
+  }
+  return { version, allowLocalEdit: raw.allowLocalEdit === true, jars };
+}
+
+async function fetchRemoteConfig() {
+  try {
+    const res = await withTimeout(fetch('jars-config.json', { cache: 'no-store' }), 4000, null);
+    if (!res || !res.ok) return null;
+    const raw = await withTimeout(res.json(), 4000, null);
+    return sanitizeConfig(raw);
+  } catch (e) { return null; }
+}
+
+function applyConfig(cfg) {
+  const sharedIds = cfg.jars.map(j => j.id);
+  let jars = cfg.jars.map(j => ({ ...j }));
+  if (cfg.allowLocalEdit) {
+    // 端末内で追加した壺（idが 'L' で始まるもの）は共通設定の後ろに残す
+    jars = jars.concat(state.jars.filter(j => !sharedIds.includes(j.id) && /^L/.test(j.id)));
+  }
+  state.jars = jars;
+  state.cfg = { version: cfg.version, allowLocalEdit: cfg.allowLocalEdit, sharedIds, baseJars: cfg.jars.map(j => ({ ...j })) };
+  state.lastOptResult = null;
+  ensureJarMaps();
+  saveJars(); saveInventory(); saveCfg();
+}
+
+async function syncRemoteConfig() {
+  const cfg = await fetchRemoteConfig();
+  if (!cfg) return; // オフラインや取得失敗時は、前回保存した設定のまま使う
+  applyConfig(cfg);
+  renderInvList(); renderJarGrid(); recalc();
 }
 function saveInventory() { Store.set('ontmix:inventory', state.inventory); }
 function saveShortageMode() { Store.set('ontmix:shortageMode', state.shortageMode); }
@@ -640,6 +798,14 @@ const el = {
   openSettings: document.getElementById('openSettings'),
   closeSettings: document.getElementById('closeSettings'),
   invList: document.getElementById('invList'),
+  newJarLabelInput: document.getElementById('newJarLabelInput'),
+  newJarCapInput: document.getElementById('newJarCapInput'),
+  addJarBtn: document.getElementById('addJarBtn'),
+  jarMgmtMsg: document.getElementById('jarMgmtMsg'),
+  jarSubTitle: document.getElementById('jarSubTitle'),
+  cfgInfo: document.getElementById('cfgInfo'),
+  jarEditTools: document.getElementById('jarEditTools'),
+  resetJarsBtn: document.getElementById('resetJarsBtn'),
   presetEditList: document.getElementById('presetEditList'),
   newPresetInput: document.getElementById('newPresetInput'),
   addPresetBtn: document.getElementById('addPresetBtn'),
@@ -717,7 +883,7 @@ function renderDrugRows() {
    ============================================================ */
 function renderJarGrid() {
   el.jarGrid.innerHTML = '';
-  JARS.forEach(j => {
+  state.jars.forEach(j => {
     const tile = document.createElement('div');
     const hasStock = state.inventory[j.id];
     tile.className = 'jar-tile' + (state.jarCounts[j.id] > 0 ? ' active' : '') + (hasStock ? '' : ' disabled');
@@ -813,11 +979,12 @@ function renderResult(payload) {
   `;
   el.resultArea.appendChild(summary);
 
-  // 壺別内訳（同一cap・同一fillはグルーピング）
+  // 壺別内訳（同一壺種・同一fillはグルーピング。容量が同じでも呼称が異なる
+  // カスタム壺は別種として扱うため、id単位でグルーピングする）
   const groups = [];
   usedInstances.forEach(inst => {
-    let g = groups.find(g => g.cap === inst.cap && g.fill === inst.fill && g.isFraction === inst.isFraction);
-    if (!g) { g = { cap: inst.cap, fill: inst.fill, label: inst.label, isFraction: inst.isFraction, count: 0 }; groups.push(g); }
+    let g = groups.find(g => g.id === inst.id && g.fill === inst.fill && g.isFraction === inst.isFraction);
+    if (!g) { g = { id: inst.id, cap: inst.cap, fill: inst.fill, label: inst.label, isFraction: inst.isFraction, count: 0 }; groups.push(g); }
     g.count++;
   });
   groups.sort((a, b) => b.cap - a.cap || b.fill - a.fill);
@@ -835,7 +1002,7 @@ function renderResult(payload) {
     const head = document.createElement('div');
     head.className = 'jar-card-head';
     const tagText = g.isFraction ? `端数 ${g.fill.toFixed(1)}g（空白${round1(g.cap-g.fill).toFixed(1)}g）` : '満杯';
-    head.innerHTML = `<span>${g.label}（最大${g.cap}g）× ${g.count}本</span><span class="tag">${tagText}</span>`;
+    head.innerHTML = `<span>${esc(g.label)}（最大${g.cap}g）× ${g.count}本</span><span class="tag">${tagText}</span>`;
     card.appendChild(head);
 
     const body = document.createElement('div');
@@ -843,7 +1010,7 @@ function renderResult(payload) {
     drugs.forEach((d, i) => {
       const line = document.createElement('div');
       line.className = 'jar-drug-line';
-      line.innerHTML = `<span class="name">${d.name}</span><span class="amt">${g.amounts[i].toFixed(1)} g</span>`;
+      line.innerHTML = `<span class="name">${esc(d.name)}</span><span class="amt">${g.amounts[i].toFixed(1)} g</span>`;
       body.appendChild(line);
       drugTotals[i] += g.amounts[i] * g.count;
     });
@@ -861,11 +1028,11 @@ function renderResult(payload) {
     const card = document.createElement('div');
     card.className = 'jar-card unused';
     const unusedByType = {};
-    instances.filter(i => i.unused).forEach(i => { unusedByType[i.cap] = unusedByType[i.cap] || { label: i.label, count: 0 }; unusedByType[i.cap].count++; });
-    Object.entries(unusedByType).forEach(([cap, v]) => {
+    instances.filter(i => i.unused).forEach(i => { unusedByType[i.id] = unusedByType[i.id] || { label: i.label, cap: i.cap, count: 0 }; unusedByType[i.id].count++; });
+    Object.values(unusedByType).forEach(v => {
       const head = document.createElement('div');
       head.className = 'jar-card-head';
-      head.innerHTML = `<span>${v.label}（最大${cap}g）× ${v.count}本</span><span class="tag">未使用</span>`;
+      head.innerHTML = `<span>${esc(v.label)}（最大${v.cap}g）× ${v.count}本</span><span class="tag">未使用</span>`;
       card.appendChild(head);
     });
     el.resultArea.appendChild(card);
@@ -878,7 +1045,7 @@ function renderResult(payload) {
   drugs.forEach((d, i) => {
     const diff = round1(drugTotals[i] - d.amount);
     const diffText = diff !== 0 ? ` <span class="diff">(処方${d.amount.toFixed(1)}g, 差${diff > 0 ? '+' : ''}${diff.toFixed(1)}g)</span>` : '';
-    checkHtml += `<div class="line"><span>${d.name} 計</span><span>${round1(drugTotals[i]).toFixed(1)} g${diffText}</span></div>`;
+    checkHtml += `<div class="line"><span>${esc(d.name)} 計</span><span>${round1(drugTotals[i]).toFixed(1)} g${diffText}</span></div>`;
   });
   const grandTotal = round1(drugTotals.reduce((a, b) => a + b, 0));
   checkHtml += `<div class="line"><span><b>総計</b></span><span><b>${grandTotal.toFixed(1)} g</b></span></div>`;
@@ -896,12 +1063,12 @@ function renderResult(payload) {
       if (!c) return;
       const item = document.createElement('div');
       item.className = 'candidate-item';
-      const compText = c.composition.map(x => `${x.label}×${x.count}`).join(' + ');
+      const compText = c.composition.map(x => `${esc(x.label)}×${x.count}`).join(' + ');
       item.innerHTML = `<span>${compText}（${c.jars}本／空白${c.waste.toFixed(1)}g）</span>`;
       const btn = document.createElement('button');
       btn.textContent = 'この構成にする';
       btn.addEventListener('click', () => {
-        state.jarCounts = { J10: 0, J20: 0, J30: 0, J50: 0, J100: 0 };
+        resetJarCounts();
         c.composition.forEach(x => { state.jarCounts[x.id] = x.count; });
         renderJarGrid(); recalc();
       });
@@ -933,7 +1100,7 @@ function recalc() {
     return;
   }
 
-  const manualComp = compositionFromManualSelection(state.jarCounts);
+  const manualComp = compositionFromManualSelection(state.jarCounts, state.jars);
   const { instances, shortage } = assignFills(manualComp.composition, T);
 
   // 最適化由来の候補も併記したい場合、最後の最適化結果を再利用
@@ -950,14 +1117,14 @@ function runOptimize() {
   const T = round1(drugs.reduce((s, d) => s + d.amount, 0));
   if (drugs.length === 0 || T <= 0) return;
 
-  const invSet = new Set(JARS.filter(j => state.inventory[j.id]).map(j => j.id));
-  const result = optimizeJars(T, invSet, state.shortageMode);
+  const allowed = state.jars.filter(j => state.inventory[j.id]);
+  const result = optimizeJars(T, allowed, state.shortageMode);
   if (result.error) {
     state.lastOptResult = null;
     recalc();
     return;
   }
-  state.jarCounts = { J10: 0, J20: 0, J30: 0, J50: 0, J100: 0 };
+  resetJarCounts();
   result.final.composition.forEach(c => { state.jarCounts[c.id] = c.count; });
   state.lastOptResult = result;
   renderJarGrid();
@@ -967,13 +1134,54 @@ function runOptimize() {
 /* ============================================================
    設定モーダル
    ============================================================ */
+function showJarMgmtMsg(msg) {
+  el.jarMgmtMsg.textContent = msg || '';
+  if (msg) setTimeout(() => { if (el.jarMgmtMsg.textContent === msg) el.jarMgmtMsg.textContent = ''; }, 3500);
+}
+
 function renderInvList() {
   el.invList.innerHTML = '';
-  JARS.forEach(j => {
+  const canEditAny = state.cfg.allowLocalEdit;
+  el.jarEditTools.style.display = canEditAny ? '' : 'none';
+  el.jarSubTitle.textContent = canEditAny
+    ? '壺の構成（共通設定の壺は変更不可。自分用の壺は追加・編集・削除できます）'
+    : '壺の構成（共通設定。在庫のON/OFFのみ変更できます）';
+  el.cfgInfo.textContent = state.cfg.version === null ? '共通設定: 未取得（既定の構成を使用中）' : `共通設定 v${state.cfg.version}`;
+  state.jars.forEach(j => {
+    const locked = !canEditAny || state.cfg.sharedIds.includes(j.id);
     const row = document.createElement('div');
-    row.className = 'inv-row';
-    const label = document.createElement('span');
-    label.textContent = `${j.label}（最大${j.cap}g）`;
+    row.className = 'jar-manage-row';
+
+    const labelInput = document.createElement('input');
+    labelInput.type = 'text';
+    labelInput.className = 'jar-label-input';
+    labelInput.value = j.label;
+    labelInput.readOnly = locked;
+    labelInput.addEventListener('change', e => {
+      if (locked) return;
+      const v = e.target.value.trim();
+      j.label = v || `${j.cap}g壺`;
+      saveJars();
+      renderInvList(); renderJarGrid(); recalc();
+    });
+
+    const capInput = document.createElement('input');
+    capInput.type = 'number';
+    capInput.className = 'jar-cap-input';
+    capInput.step = '0.1'; capInput.min = '0.1';
+    capInput.value = j.cap;
+    capInput.readOnly = locked;
+    capInput.addEventListener('change', e => {
+      if (locked) return;
+      const v = validateJarInput(j.label, e.target.value);
+      if (!v.ok) { showJarMgmtMsg(v.error); capInput.value = j.cap; return; }
+      j.cap = v.cap;
+      saveJars();
+      renderInvList(); renderJarGrid(); recalc();
+    });
+    const unit = document.createElement('span');
+    unit.className = 'jar-cap-unit'; unit.textContent = 'g';
+
     const toggle = document.createElement('div');
     toggle.className = 'toggle' + (state.inventory[j.id] ? ' on' : '');
     toggle.innerHTML = '<div class="knob"></div>';
@@ -983,9 +1191,56 @@ function renderInvList() {
       saveInventory();
       renderInvList(); renderJarGrid(); recalc();
     });
-    row.appendChild(label); row.appendChild(toggle);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'jar-del-btn';
+    delBtn.textContent = '×';
+    delBtn.disabled = state.jars.length <= 1;
+    if (locked) delBtn.style.visibility = 'hidden';
+    delBtn.title = state.jars.length <= 1 ? '最後の1種類は削除できません' : '削除';
+    delBtn.addEventListener('click', () => { removeJar(j.id); });
+
+    row.appendChild(labelInput); row.appendChild(capInput); row.appendChild(unit);
+    row.appendChild(toggle); row.appendChild(delBtn);
     el.invList.appendChild(row);
   });
+  el.addJarBtn.disabled = state.jars.length >= MAX_JAR_TYPES;
+}
+
+function removeJar(id) {
+  if (!state.cfg.allowLocalEdit || state.cfg.sharedIds.includes(id)) return;
+  if (state.jars.length <= 1) { showJarMgmtMsg('最後の1種類は削除できません。'); return; }
+  state.jars = state.jars.filter(j => j.id !== id);
+  delete state.inventory[id];
+  delete state.jarCounts[id];
+  if (state.lastOptResult) state.lastOptResult = null;
+  saveJars(); saveInventory();
+  renderInvList(); renderJarGrid(); recalc();
+}
+
+function addJar(label, capRaw) {
+  if (!state.cfg.allowLocalEdit) return;
+  if (state.jars.length >= MAX_JAR_TYPES) { showJarMgmtMsg(`壺の種類は最大${MAX_JAR_TYPES}種類までです。`); return; }
+  const v = validateJarInput(label, capRaw);
+  if (!v.ok) { showJarMgmtMsg(v.error); return; }
+  const id = genJarId();
+  state.jars.push({ id, label: v.label, cap: v.cap });
+  state.inventory[id] = true;
+  state.jarCounts[id] = 0;
+  saveJars(); saveInventory();
+  el.newJarLabelInput.value = ''; el.newJarCapInput.value = '';
+  renderInvList(); renderJarGrid(); recalc();
+}
+
+function resetJarsToDefault() {
+  if (!state.cfg.allowLocalEdit) return;
+  state.jars = state.cfg.baseJars.map(j => ({ ...j }));
+  state.inventory = {};
+  state.jarCounts = {};
+  ensureJarMaps();
+  state.lastOptResult = null;
+  saveJars(); saveInventory();
+  renderInvList(); renderJarGrid(); recalc();
 }
 
 function renderPresetEditList() {
@@ -1003,6 +1258,15 @@ function renderPresetEditList() {
     el.presetEditList.appendChild(row);
   });
 }
+
+el.addJarBtn.addEventListener('click', () => {
+  addJar(el.newJarLabelInput.value, el.newJarCapInput.value);
+});
+el.resetJarsBtn.addEventListener('click', () => {
+  if (confirm('壺の設定を共通設定に戻します（自分で追加した壺は削除されます）。よろしいですか？')) {
+    resetJarsToDefault();
+  }
+});
 
 el.addPresetBtn.addEventListener('click', () => {
   const v = el.newPresetInput.value.trim();
@@ -1026,7 +1290,7 @@ el.addDrugBtn.addEventListener('click', () => {
 });
 el.optimizeBtn.addEventListener('click', runOptimize);
 el.clearBtn.addEventListener('click', () => {
-  state.jarCounts = { J10: 0, J20: 0, J30: 0, J50: 0, J100: 0 };
+  resetJarCounts();
   state.lastOptResult = null;
   renderJarGrid(); recalc();
 });
@@ -1063,6 +1327,9 @@ function updateShortageUI() {
   renderPresetEditList();
   updateShortageUI();
   recalc();
+
+  // 共通の壺設定を取得して反映（待たずに先に画面を出し、取得できたら更新する）
+  syncRemoteConfig();
 
   try {
     if ('serviceWorker' in navigator) {

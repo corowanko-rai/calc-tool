@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "allowLocalEdit": false,
+  "jars": [
+    { "id": "J10",  "label": "12g壺",  "cap": 10  },
+    { "id": "J20",  "label": "25g壺",  "cap": 20  },
+    { "id": "J30",  "label": "34g壺",  "cap": 30  },
+    { "id": "J50",  "label": "60g壺",  "cap": 50  },
+    { "id": "J100", "label": "120g壺", "cap": 100 }
+  ]
+}
