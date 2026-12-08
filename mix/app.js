@@ -2416,10 +2416,31 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   // 確定時：入力欄に反映する
   //   処方が1つ … いま開いているRpに入れる（薬剤名は消さずに残す）
   //   処方が複数 … Rp1〜RpN として作り直す
-  function voiceApply(list){
-    if(list.length === 1){
+  function voiceApply(list, append){
+    let msg;
+    if(append){
+      // 「次」から読み始めた場合：今のRpはそのまま残し、続きのRpとして足す
+      rpList[activeRpIndex] = cloneRpState(state);
+      const firstNew = rpList.length;
+      for(const c of list){
+        const fresh = freshRpState();
+        state.div = fresh.div; state.days = fresh.days;
+        state.round = fresh.round; state.drugs = fresh.drugs;
+        voiceSetState(c);
+        rpList.push(cloneRpState(state));
+      }
+      activeRpIndex = firstNew;            // 追加した最初のRpを開いて確認しやすくする
+      const f = cloneRpState(rpList[activeRpIndex]);
+      state.div = f.div; state.days = f.days; state.round = f.round; state.drugs = f.drugs;
+      msg = (list.length > 1)
+        ? `Rp${firstNew + 1}〜Rp${rpList.length}を追加しました。内容をご確認ください。`
+        : `Rp${firstNew + 1}を追加しました。内容をご確認ください。`;
+
+    } else if(list.length === 1){
       voiceSetState(list[0]);
       rpList[activeRpIndex] = cloneRpState(state);
+      msg = '入力しました。内容をご確認ください。';
+
     } else {
       const built = [];
       for(const c of list){
@@ -2433,6 +2454,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       activeRpIndex = 0;
       const f = cloneRpState(rpList[0]);
       state.div = f.div; state.days = f.days; state.round = f.round; state.drugs = f.drugs;
+      msg = `Rp1〜Rp${list.length}に入力しました。内容をご確認ください。`;
     }
 
     syncChipUI('divChips','divCustom', state.div);
@@ -2441,9 +2463,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     render();
 
     voiceResult.innerHTML = '';
-    voiceSetStatus(list.length > 1
-      ? `Rp1〜Rp${list.length}に入力しました。内容をご確認ください。`
-      : '入力しました。内容をご確認ください。', false);
+    voiceSetStatus(msg, false);
   }
 
   // 「クリア」と言われたとき：タップで確定するまで消さない
@@ -2519,19 +2539,20 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     return combos;
   }
 
-  function voiceRenderCandidates(heard, digits, combos){
-    const top = combos.slice(0, 3);
+  function voiceRenderCandidates(heard, digits, combos, append){
+    const top  = combos.slice(0, 3);
+    const base = append ? rpList.length : 0;   // 追加のときは今のRp数の続きから番号を振る
     let html = `<div class="voice-heard">聞き取り：${escapeHtml(heard)}　→　数字 ${escapeHtml(digits)}</div>`;
     html += '<div class="voice-cands">';
     top.forEach((combo, i) => {
       let inner;
-      if(combo.length === 1){
+      if(combo.length === 1 && !append){
         const c = combo[0];
         inner = escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
                 `<span class="vc-sub">分${c.div} ／ ${c.days}日分</span>`;
       } else {
         inner = combo.map((c, j) =>
-          `Rp${j+1}　` + escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
+          `Rp${base + j + 1}　` + escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
           `<span class="vc-sub">　分${c.div} ／ ${c.days}日分</span>`
         ).join('');
       }
@@ -2543,24 +2564,30 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     voiceResult.innerHTML = html;
 
     voiceResult.querySelectorAll('.voice-cand').forEach(btn => {
-      btn.addEventListener('click', () => voiceApply(top[parseInt(btn.dataset.i, 10)]));
+      btn.addEventListener('click', () => voiceApply(top[parseInt(btn.dataset.i, 10)], append));
     });
     const retry = document.getElementById('voiceRetryBtn');
     if(retry) retry.addEventListener('click', () => voiceStart());
 
-    voiceSetStatus(top.length > 1
-      ? '解釈が複数あります。正しいものを選んでください。'
-      : '内容を確認してタップすると入力されます。', false);
+    voiceSetStatus(
+      top.length > 1 ? '解釈が複数あります。正しいものを選んでください。'
+      : append       ? `今のRpは残したまま Rp${base + 1} として追加します。`
+      :                '内容を確認してタップすると入力されます。', false);
   }
 
   // 「次」で終わったか（続きを待つべきか）を判定する
   function voiceEndsWithNext(text){
     return /(つぎ|ツギ|次|そして|それから|つづいて|続いて)[\s　、,。]*$/.test(String(text || '').trim());
   }
+  // 「次」で始まったか（今のRpを残して追加すべきか）を判定する
+  function voiceStartsWithNext(text){
+    return /^[\s　、]*(つぎ|ツギ|次|そして|それから|つづいて|続いて)/.test(String(text || ''));
+  }
 
   let voiceSegments    = [];     // 「次」で区切られた処方の断片を順にためる
   let voiceResume      = false;  // 認識が切れた後、自動で聞き直すか
   let voiceResumeCount = 0;      // 連続で聞き直した回数（暴走防止）
+  let voiceAppendMode  = false;  // 今のRpを残したまま、続きのRpとして足すか
 
   function voiceHandleText(alternatives){
     // 「クリア」の指示は、まだ何もためていないときだけ受け付ける
@@ -2568,6 +2595,9 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       for(const heard of alternatives){
         if(voiceIsClearCommand(heard)){ voiceRenderClear(); return; }
       }
+      // 「次」から読み始めたら、今のRpは残して続きのRpとして足す
+      // （今のRpが空のときは、そのまま今のRpに入れる）
+      voiceAppendMode = voiceStartsWithNext(alternatives[0] || '') && rpHasContent(state);
     }
 
     const heard = alternatives[0] || '';
@@ -2582,13 +2612,15 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
 
     // 単独の読み上げなら、第2候補以降の聞き取り結果も試す
     if(!voiceSegments.length){
+      const append = voiceAppendMode;
       for(const alt of alternatives){
         const parts = voiceSplitRx(alt);
         if(!parts.length) continue;
         const lists = voiceParseSegments(parts);
         if(lists){
-          voiceRenderCandidates(alt, parts.map(p => voiceNormalize(p)).join(' ／ '), voiceCombine(lists));
           voiceResetBuffer();
+          voiceRenderCandidates(alt, parts.map(p => voiceNormalize(p)).join(' ／ '),
+                                voiceCombine(lists), append);
           return;
         }
       }
@@ -2617,18 +2649,20 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     voiceSegments = [];
     voiceResume = false;
     voiceResumeCount = 0;
+    voiceAppendMode = false;
   }
 
   // ためた断片をまとめて候補にする
   function voiceFinalize(){
-    const segs = voiceSegments.slice();
+    const segs   = voiceSegments.slice();
+    const append = voiceAppendMode;
     voiceResetBuffer();
     if(!segs.length){ voiceFail(''); return; }
     const lists = voiceParseSegments(segs);
     if(!lists){ voiceFail(segs.join(' 次 ')); return; }
     voiceRenderCandidates(segs.join(' 次 '),
       segs.map(p => voiceNormalize(p)).join(' ／ '),
-      voiceCombine(lists));
+      voiceCombine(lists), append);
   }
 
   // 解釈できなかったとき → 入力欄には一切触れない
