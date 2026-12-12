@@ -2388,7 +2388,9 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       if(drugs.length >= VOICE_MAX_DRUGS) return;
       for(const L of [2,3]){
         if(i + L > block.length) continue;
-        if(block[i] === '0') continue;         // 1日量の先頭が0になることはない
+        // 2桁の先頭0は「0.6ml」などの1ml未満（＝ゼロロク）なので許可する。
+        // 3桁の先頭0（060＝6.0）は2桁表記と同じ意味で候補が無駄に増えるだけなので弾く。
+        if(L === 3 && block[i] === '0') continue;
         const v = parseInt(block.slice(i, i+L), 10) / 10;
         if(v >= VOICE_DOSE_MIN && v <= VOICE_DOSE_MAX) rec(i+L, drugs.concat(v));
       }
