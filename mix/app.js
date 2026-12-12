@@ -2319,7 +2319,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   //   ・桁数や数値範囲が合わなければ解釈せず「もう一度」と促す（誤った値を黙って入れない）
   //   ・手入力・タップ入力はこれまでどおり使え、音声はあくまで補助
 
-  const VOICE_DOSE_MIN  = 0.3;   // 1日量の下限(ml/日)
+  const VOICE_DOSE_MIN  = 0.1;   // 1日量の下限(ml/日)。0.1〜0.2ml/日の処方もあり得るため
   const VOICE_DOSE_MAX  = 20.0;  // 1日量の上限(ml/日)。大きくするほど曖昧な候補が増える
   const VOICE_DIV_OK    = [1,2,3,4];
   const VOICE_MAX_DRUGS = 4;
