@@ -157,6 +157,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const state = {
     div: 3,
     days: 7,
+    prn: false,                 // 頓用モード（分1固定・日数を「回数」として扱う。計算式は同じ）
     round: (typeof saved.round === 'number') ? saved.round : 0.5,
     drugs: [
       {name:'', perDay: null},
@@ -175,6 +176,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     return {
       div: 3,
       days: 7,
+      prn: state.prn,           // 頓用モードは次のRpにも引き継ぐ
       round: state.round, // 丸め幅は施設の運用に近いので前のRpの設定を引き継ぐ
       drugs: [
         {name:'', perDay: null},
@@ -187,6 +189,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     return {
       div: s.div,
       days: s.days,
+      prn: !!s.prn,
       round: s.round,
       drugs: s.drugs.map(d=>({name:d.name, perDay:d.perDay}))
     };
@@ -229,7 +232,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       perDay: (d && typeof d.perDay === 'number' && isFinite(d.perDay)) ? d.perDay : null
     }));
     while(drugs.length < 2) drugs.push({name:'', perDay:null});
-    return {div: n(r.div, 3), days: n(r.days, 7), round: n(r.round, state.round), drugs: drugs};
+    return {div: n(r.div, 3), days: n(r.days, 7), prn: !!r.prn, round: n(r.round, state.round), drugs: drugs};
   }
 
   (function restoreSession(){
@@ -241,7 +244,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
         rpList = list;
         activeRpIndex = Math.min(Math.max(0, o.activeRpIndex|0), list.length - 1);
         const a = cloneRpState(rpList[activeRpIndex]);
-        state.div = a.div; state.days = a.days; state.round = a.round; state.drugs = a.drugs;
+        state.div = a.div; state.days = a.days; state.prn = !!a.prn; state.round = a.round; state.drugs = a.drugs;
       }
       if(o.patient){
         const num = v => (typeof v === 'number' && isFinite(v)) ? v : null;
@@ -341,9 +344,12 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
               return base;
             })
           };
-        } else if(d.dmin !== undefined && d.dbasis !== 'dose' && !wNot){
+        } else if(d.dmin !== undefined && !wNot){
           rules[f.n] = {
             type: 'weight',
+            // 'dose' = mg/kg/回 基準（カロナール等の頓用薬）。1回量で鑑査する
+            basis: (d.dbasis === 'dose') ? 'dose' : 'day',
+            maxDose: (cap && cap.maxDose) ? cap.maxDose : null,
             genericName: d.name,
             formAge: fa,
             maxDay: (cap && cap.maxDay) ? cap.maxDay : null,
@@ -358,8 +364,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
             tolPct: (d.tolerancePct > 0) ? d.tolerancePct : TOL_PCT_DEFAULT
           };
         }
-        // 頓用基準（mg/kg/回）の薬剤は1日量ベースの鑑査になじまないため
-        // 候補名だけ載せ、鑑査ルールは作らない
+        // mg/kg/回 基準（頓用薬）は basis:'dose' として1回量で鑑査する
       });
     });
     drugAuditRules = rules;
@@ -440,6 +445,26 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     });
   }
 
+  // ---------- 頓用モード ----------
+  // 頓用（1回量×回数）は「分1 × 回数」と計算式が完全に一致するため、
+  // 計算には手を入れず、分1固定＋表示の単位だけを「回」に切り替える。
+  function dayUnit(){ return state.prn ? '回' : '日'; }
+  function voiceModeText(c){ return (state.prn && c.div === 1) ? '頓用' : '分' + c.div; }
+
+  function syncPrnUI(){
+    const btn = document.getElementById('prnChip');
+    if(btn) btn.classList.toggle('active', !!state.prn);
+    const title = document.getElementById('dayGroupTitle');
+    if(title) title.textContent = state.prn ? '回数' : '日数';
+    const dc = document.getElementById('dayChips');
+    if(dc){
+      dc.querySelectorAll('.chip').forEach(c=>{
+        const v = c.dataset.val;
+        if(v) c.textContent = v + dayUnit();
+      });
+    }
+  }
+
   // ---------- チップ共通ハンドラ ----------
   function setupChipGroup(containerId, customInputId, onSelect, initVal){
     const container = document.getElementById(containerId);
@@ -480,9 +505,24 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     return {selectValue};
   }
 
-  const divGroup = setupChipGroup('divChips','divCustom', (v)=>{ state.div = v; render(); });
+  const divGroup = setupChipGroup('divChips','divCustom', (v)=>{ state.div = v; state.prn = false; syncPrnUI(); render(); });
   const dayGroup = setupChipGroup('dayChips','dayCustom', (v)=>{ state.days = v; render(); });
   const roundGroup = setupChipGroup('roundChips','roundCustom', (v)=>{ state.round = v; persist(); render(); });
+
+  // 「頓用」：分1に固定し、日数欄を回数として扱う（タップ数は分1を押すのと同じ）
+  const prnChip = document.getElementById('prnChip');
+  if(prnChip){
+    prnChip.addEventListener('click', ()=>{
+      state.prn = !state.prn;
+      if(state.prn){
+        state.div = 1;
+        syncChipUI('divChips','divCustom', 1);
+      }
+      syncPrnUI();
+      syncActiveRpSnapshot();
+      render();
+    });
+  }
 
   // チップ群のUIを値に合わせて更新（プリセット外の値ならカスタム欄に表示）
   function syncChipUI(containerId, customInputId, val){
@@ -501,6 +541,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 
   // 保存されていた丸め幅・分割・日数を反映
   syncChipUI('roundChips','roundCustom', state.round);
+  syncPrnUI();
   syncChipUI('divChips','divCustom', state.div);
   syncChipUI('dayChips','dayCustom', state.days);
 
@@ -593,14 +634,20 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     const isWarn = auditResult ? !auditResult.ok : false;
 
     if(rule.type === 'weight'){
+      const byDose = rule.basis === 'dose';
+      const per = byDose ? '回' : 'day';
       const r = doseRangeOf(rule), k = rule.unitK || 1, u = rule.unit || 'mg';
-      const refLine = `添文：${doseRangeText(r.min, r.max, k, u)}/kg/day（製剤${formatNum(rule.concentration * k)}${u}/ml＝${doseRangeText(r.min / rule.concentration, r.max / rule.concentration, 1, '')}ml/kg/day）` +
-        (rule.maxDay > 0 ? `・上限1日${formatNum(rule.maxDay * k)}${u}（${formatNum(rule.maxDay / rule.concentration)}ml）` : '');
+      const refLine = `添文：${doseRangeText(r.min, r.max, k, u)}/kg/${per}（製剤${formatNum(rule.concentration * k)}${u}/ml＝${doseRangeText(r.min / rule.concentration, r.max / rule.concentration, 1, '')}ml/kg/${per}）` +
+        (byDose
+          ? (rule.maxDose > 0 ? `・上限1回${formatNum(rule.maxDose * k)}${u}` : '') + (rule.maxDay > 0 ? `・上限1日${formatNum(rule.maxDay * k)}${u}` : '')
+          : (rule.maxDay > 0 ? `・上限1日${formatNum(rule.maxDay * k)}${u}（${formatNum(rule.maxDay / rule.concentration)}ml）` : ''));
       if(perDayMl == null || isNaN(perDayMl) || perDayMl <= 0){
         return { refLine, calcLine: null, isWarn: false };
       }
-      const w = weightWindow(perDayMl, rule.concentration, r.min, r.max, rule.tolPct || TOL_PCT_DEFAULT);
-      return { refLine, calcLine: `体重換算 ${kgRangeText(w.lo, w.hi)}相当`, isWarn };
+      const amount = byDose ? (state.div > 0 ? perDayMl / state.div : null) : perDayMl;
+      if(amount == null || !(amount > 0)) return { refLine, calcLine: null, isWarn: false };
+      const w = weightWindow(amount, rule.concentration, r.min, r.max, rule.tolPct || TOL_PCT_DEFAULT);
+      return { refLine, calcLine: `体重換算 ${kgRangeText(w.lo, w.hi)}相当${byDose ? `（1回${formatNum(amount)}ml）` : ''}`, isWarn };
     }
 
     if(rule.type === 'age'){
@@ -706,11 +753,11 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
         <div class="name-chips"></div>
         <div class="dose-row">
           <div class="dose-field">
-            <label>1日量</label>
+            <label>${state.prn ? '1回量' : '1日量'}</label>
             <input type="number" inputmode="decimal" class="perday-input" min="0" step="0.1" value="${drug.perDay != null ? drug.perDay : ''}" placeholder="0">
             <span class="unit-suffix">ml</span>
           </div>
-          <span class="arrow">→ ×${state.days}日 →</span>
+          <span class="arrow">→ ×${state.days}${dayUnit()} →</span>
           <span class="total-badge"></span>
         </div>
         <div class="dose-ref-slot"></div>
@@ -952,11 +999,13 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     }
     ruleListEl.innerHTML = names.map(name=>{
       const rule = drugAuditRules[name];
-      const typeLabel = rule.type === 'weight' ? '体重換算' : '年齢区分';
+      const typeLabel = rule.type === 'weight' ? (rule.basis === 'dose' ? '体重換算(1回量)' : '体重換算') : '年齢区分';
       let summary = '';
       if(rule.type === 'weight'){
         const d = doseRangeOf(rule);
-        summary = `${doseRangeText(d.min, d.max, rule.unitK || 1, rule.unit || 'mg')}/kg/day（製剤${rule.concentration}mg/ml）／範囲外${rule.tolPct || TOL_PCT_DEFAULT}%で注意`;
+        const pr = (rule.basis === 'dose') ? '回' : 'day';
+        summary = `${doseRangeText(d.min, d.max, rule.unitK || 1, rule.unit || 'mg')}/kg/${pr}（製剤${rule.concentration}mg/ml）／範囲外${rule.tolPct || TOL_PCT_DEFAULT}%で注意`;
+        if(rule.maxDose > 0) summary += `／上限1回${formatNum(rule.maxDose * (rule.unitK || 1))}${escapeHtml(rule.unit || 'mg')}`;
         if(rule.maxDay > 0) summary += `／上限1日${formatNum(rule.maxDay * (rule.unitK || 1))}${escapeHtml(rule.unit || 'mg')}`;
       } else if(rule.type === 'age'){
         summary = rule.bands.map(b=>`${escapeHtml(b.label)}：${bandDoseText(b)}`).join('<br>');
@@ -1314,35 +1363,48 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   function auditDrugDose(rule, name, perDayMl){
     if(rule.type === 'weight'){
       if(patient.weight == null || isNaN(patient.weight)) return null; // 体重未入力なら鑑査しない
+      const byDose = rule.basis === 'dose';        // mg/kg/回 基準（頓用薬など）
+      // 基準が1回量なら、処方の1回量（1日量÷分割数）で見る
+      const amount = byDose ? (state.div > 0 ? perDayMl / state.div : null) : perDayMl;
+      if(amount == null || !(amount > 0)) return null;
+      const per = byDose ? '回' : 'day';
       const r = doseRangeOf(rule), k = rule.unitK || 1, u = rule.unit || 'mg';
       const pct = rule.tolPct || TOL_PCT_DEFAULT, W = patient.weight;
-      // 処方量(ml/day)を基準用量(ml/kg/day)の範囲で割ると「何kg相当の量か」が出る
-      const w = weightWindow(perDayMl, rule.concentration, r.min, r.max, pct, rule.dlimit);
-      const mg = perDayMl * rule.concentration;
+      // 処方量を基準用量の範囲で割ると「何kg相当の量か」が出る
+      const w = weightWindow(amount, rule.concentration, r.min, r.max, pct, rule.dlimit);
+      const mg = amount * rule.concentration;
       const perKg = mg / W;
-      const cap = (rule.maxDay > 0) ? rule.maxDay : null;
+      const cap = byDose ? (rule.maxDose > 0 ? rule.maxDose : null) : (rule.maxDay > 0 ? rule.maxDay : null);
       // 上限（成人量など）：体重あたりで計算すると上限を超える大きい子は、上限までの量でよい
       let low = W > w.allowHi;
       if(low && cap && W * r.min > cap) low = mg < cap * (1 - pct / 100);
       const overCap = !!cap && mg > cap * (1 + 1e-9);   // 上限は許容差なし
       const highKg = W < w.allowLo;
+      // 1回量基準の薬でも、定時処方なら1日量の上限を確認できる（頓用は1日の回数が決まらないため見ない）
+      const dayCap = (byDose && !state.prn && rule.maxDay > 0) ? rule.maxDay : null;
+      const dayMg  = perDayMl * rule.concentration;
+      const overDayCap = !!dayCap && dayMg > dayCap * (1 + 1e-9);
       const lines = [
-        `添付文書基準：${doseRangeText(r.min, r.max, k, u)}/kg/day（製剤${formatNum(rule.concentration * k)}${u}/ml）` +
-          (rule.dlimit > r.max ? `・最高${formatNum(rule.dlimit * k)}${u}/kg/day` : ''),
-        `処方量：${formatNum(perDayMl)}ml/day → 体重換算 ${kgRangeText(w.lo, w.hi)}相当（許容 ${formatNum(w.allowLo)}〜${formatNum(w.allowHi)}kg）`,
-        `実体重：${formatNum(W)}kg → 体重あたり ${formatNum(perKg * k)}${u}/kg/day`
+        `添付文書基準：${doseRangeText(r.min, r.max, k, u)}/kg/${per}（製剤${formatNum(rule.concentration * k)}${u}/ml）` +
+          (rule.dlimit > r.max ? `・最高${formatNum(rule.dlimit * k)}${u}/kg/${per}` : ''),
+        `処方量：${formatNum(amount)}ml/${per} → 体重換算 ${kgRangeText(w.lo, w.hi)}相当（許容 ${formatNum(w.allowLo)}〜${formatNum(w.allowHi)}kg）` +
+          (byDose ? `（1日量${formatNum(perDayMl)}ml ÷ 分${state.div}）` : ''),
+        `実体重：${formatNum(W)}kg → 体重あたり ${formatNum(perKg * k)}${u}/kg/${per}`
       ];
       if(cap){
-        lines.push(`上限：1日${formatNum(cap * k)}${u}${rule.maxNote ? `［${rule.maxNote}］` : ''} → 処方は1日${formatNum(mg * k)}${u}`);
+        lines.push(`上限：1${byDose ? '回' : '日'}${formatNum(cap * k)}${u}${rule.maxNote ? `［${rule.maxNote}］` : ''} → 処方は1${byDose ? '回' : '日'}${formatNum(mg * k)}${u}`);
         if(!overCap && W * r.max > cap) lines.push('体重あたりで計算すると上限を超える体重です。上限までの量なら適正です');
       }
+      if(dayCap) lines.push(`1日量の上限：${formatNum(dayCap * k)}${u} → 処方は1日${formatNum(dayMg * k)}${u}（分${state.div}）`);
+      if(byDose && state.prn) lines.push('頓用のため、1日の服用回数が決まらず1日量の上限は確認していません');
       lines.push(`判定：範囲から${pct}%超、または上限超えで注意（根拠は「用量鑑査ルール」の判定基準と根拠）`);
       const warns = [];
       if(highKg || low) warns.push(`体重あたりの量が添付文書の範囲から${pct}%を超えて${highKg ? '多く' : '少なく'}なっています。`);
-      if(overCap) warns.push(`1日量が上限（1日${formatNum(cap * k)}${u}）を超えています（上限の${formatNum(Math.round(mg / cap * 1000) / 10)}%）。体重あたりでは範囲内でも、大きい子では成人量などの上限を超えることがあります。`);
+      if(overCap) warns.push(`1${byDose ? '回' : '日'}量が上限（1${byDose ? '回' : '日'}${formatNum(cap * k)}${u}）を超えています（上限の${formatNum(Math.round(mg / cap * 1000) / 10)}%）。体重あたりでは範囲内でも、大きい子では成人量などの上限を超えることがあります。`);
+      if(overDayCap) warns.push(`1日量が上限（1日${formatNum(dayCap * k)}${u}）を超えています。`);
       return {
         name,
-        ok: !(low || highKg || overCap),
+        ok: !(low || highKg || overCap || overDayCap),
         lines,
         warnText: warns.length ? warns.join('') + '処方量をご確認ください。' : null
       };
@@ -1526,7 +1588,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     let html = '';
 
     html += `<div class="result-panel">
-      <div class="result-title"><span>調製手順</span><span>${drugTotals.length}剤MIX / 分${state.div} / ${state.days}日分</span></div>`;
+      <div class="result-title"><span>調製手順</span><span>${drugTotals.length}剤MIX / ${state.prn ? '頓用' : '分'+state.div} / ${state.days}${dayUnit()}分</span></div>`;
 
     if(bottleCount > 1 && bottleSplit){
       // ===== 複数本に分けて調製する場合 =====
@@ -1547,7 +1609,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
         html += `<div class="bottle-block">
           <div class="bottle-head">
             <span class="bottle-no">${bi+1}本目</span>
-            <span class="bottle-days">${partDays}日分</span>
+            <span class="bottle-days">${partDays}${dayUnit()}分</span>
             <span class="bottle-size">${bottle ? bottle + 'ml瓶' : '規格外'}</span>
           </div>`;
 
@@ -1556,7 +1618,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
           cum += d.total;
           const subLabel = (i === 0) ? '' : `（薬剤量 ${formatNum(d.total)}ml）`;
           html += `<div class="result-line">
-            <span class="label">${i+1}. ${escapeHtml(d.name)}（${formatNum(d.perDay)}ml/日）を入れる</span>
+            <span class="label">${i+1}. ${escapeHtml(d.name)}（${formatNum(d.perDay)}ml/${dayUnit()}）を入れる</span>
             <span class="value">${formatNum(cum)} ml${subLabel ? `<span class="value-sub">${subLabel}</span>` : ''}</span>
           </div>`;
         });
@@ -1586,7 +1648,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
         cumulativeInResult += d.total;
         const subLabel = (i === 0) ? '' : `（薬剤量 ${formatNum(d.total)}ml）`;
         html += `<div class="result-line">
-          <span class="label">${i+1}. ${escapeHtml(d.name)}（${formatNum(d.perDay)}ml/日）を入れる</span>
+          <span class="label">${i+1}. ${escapeHtml(d.name)}（${formatNum(d.perDay)}ml/${dayUnit()}）を入れる</span>
           <span class="value">${formatNum(cumulativeInResult)} ml${subLabel ? `<span class="value-sub">${subLabel}</span>` : ''}</span>
         </div>`;
       });
@@ -1614,10 +1676,10 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
       <span class="h-label">1回服用量</span>
       <span class="h-value">${formatNum(roundedPerDoseFixed)}<span> ml</span></span>
     </div>`;
-    html += `<div class="result-sub">総服用回数 ${totalDoses}回（分${state.div} × ${state.days}日）</div>`;
+    html += `<div class="result-sub">総服用回数 ${totalDoses}回${state.prn ? '（頓用）' : `（分${state.div} × ${state.days}日）`}</div>`;
 
     html += `<div class="calc-note">
-1日量合計 <b>${formatNum(perDayTotal)}ml</b> ÷ 分${state.div} = <b>${formatNum(rawPerDose)}ml</b>
+${state.prn ? `1回量合計 <b>${formatNum(perDayTotal)}ml</b>` : `1日量合計 <b>${formatNum(perDayTotal)}ml</b> ÷ 分${state.div} = <b>${formatNum(rawPerDose)}ml</b>`}
 → ${roundUnit}ml刻みで切上げ → <b>${formatNum(roundedPerDoseFixed)}ml</b>
 ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTotal)}ml</b>（総量）
 </div>`;
@@ -1734,11 +1796,13 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   function applyPreset(preset){
     state.div = preset.div;
     state.days = preset.days;
+    state.prn = !!preset.prn;
     state.round = preset.round;
     state.drugs = preset.drugs.map(d=>({name:d.name, perDay:d.perDay}));
     // 最低2枠は維持（空欄でも追加ボタンを押す手間を省く）
     while(state.drugs.length < 2){ state.drugs.push({name:'', perDay:null}); }
 
+    syncPrnUI();
     syncChipUI('divChips','divCustom', state.div);
     syncChipUI('dayChips','dayCustom', state.days);
     syncChipUI('roundChips','roundCustom', state.round);
@@ -1762,6 +1826,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     const newPreset = {
       name,
       div: state.div,
+      prn: state.prn,
       days: state.days,
       round: state.round,
       drugs: validDrugs.map(d=>({name:d.name, perDay:d.perDay}))
@@ -1841,10 +1906,12 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     const target = cloneRpState(rpList[idx]);
     state.div = target.div;
     state.days = target.days;
+    state.prn = !!target.prn;
     state.round = target.round;
     state.drugs = target.drugs;
     activeRpIndex = idx;
 
+    syncPrnUI();
     syncChipUI('divChips','divCustom', state.div);
     syncChipUI('dayChips','dayCustom', state.days);
     syncChipUI('roundChips','roundCustom', state.round);
@@ -1867,9 +1934,11 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       const target = cloneRpState(rpList[newIdx]);
       state.div = target.div;
       state.days = target.days;
+      state.prn = !!target.prn;
       state.round = target.round;
       state.drugs = target.drugs;
       activeRpIndex = newIdx;
+      syncPrnUI();
       syncChipUI('divChips','divCustom', state.div);
       syncChipUI('dayChips','dayCustom', state.days);
       syncChipUI('roundChips','roundCustom', state.round);
@@ -1888,9 +1957,11 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
 
     state.div = newRp.div;
     state.days = newRp.days;
+    state.prn = !!newRp.prn;
     state.round = newRp.round;
     state.drugs = newRp.drugs;
 
+    syncPrnUI();
     syncChipUI('divChips','divCustom', state.div);
     syncChipUI('dayChips','dayCustom', state.days);
     syncChipUI('roundChips','roundCustom', state.round);
@@ -1912,6 +1983,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     const cleared = freshRpState();
     state.div = cleared.div;
     state.days = cleared.days;
+    state.prn = !!cleared.prn;
     state.round = cleared.round;
     state.drugs = cleared.drugs;
     rpList = [ cloneRpState(state) ];
@@ -1920,6 +1992,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     patient.weight = null;
     syncPatientUI();
 
+    syncPrnUI();
     syncChipUI('divChips','divCustom', state.div);
     syncChipUI('dayChips','dayCustom', state.days);
     syncChipUI('roundChips','roundCustom', state.round);
@@ -1948,7 +2021,8 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     const fa = r.formAge ? `・対象 ${formAgeText(r.formAge)}` : '';
     if(r.type === 'weight'){
       const d = doseRangeOf(r), k = r.unitK || 1, u = r.unit || 'mg';
-      return `${doseRangeText(d.min, d.max, k, u)}/kg/日（${doseRangeText(d.min / r.concentration, d.max / r.concentration, 1, '')}ml/kg/日）・範囲外${r.tolPct || TOL_PCT_DEFAULT}%で注意` +
+      const pr = (r.basis === 'dose') ? '回' : '日';
+      return `${doseRangeText(d.min, d.max, k, u)}/kg/${pr}（${doseRangeText(d.min / r.concentration, d.max / r.concentration, 1, '')}ml/kg/${pr}）・範囲外${r.tolPct || TOL_PCT_DEFAULT}%で注意` +
         (r.maxDay > 0 ? `・上限1日${formatNum(r.maxDay * k)}${u}` : '') + fa;
     }
     return `年齢区分 ${r.bands.length}件` + fa;
@@ -2412,6 +2486,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   function voiceSetState(c){
     state.div  = c.div;
     state.days = c.days;
+    state.prn  = state.prn && c.div === 1;   // 分2以上を読み上げたら頓用モードは解除する
     const next = c.drugs.map((v, i) => ({
       name: (state.drugs[i] && state.drugs[i].name) ? state.drugs[i].name : '',
       perDay: v
@@ -2464,6 +2539,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       msg = `Rp1〜Rp${list.length}に入力しました。内容をご確認ください。`;
     }
 
+    syncPrnUI();
     syncChipUI('divChips','divCustom', state.div);
     syncChipUI('dayChips','dayCustom', state.days);
     syncChipUI('roundChips','roundCustom', state.round);
@@ -2498,6 +2574,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     patient.age = null;
     patient.weight = null;
     syncPatientUI();
+    syncPrnUI();
     syncChipUI('divChips','divCustom', state.div);
     syncChipUI('dayChips','dayCustom', state.days);
     syncChipUI('roundChips','roundCustom', state.round);
@@ -2596,11 +2673,11 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       if(combo.length === 1 && !append){
         const c = combo[0];
         inner = escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
-                `<span class="vc-sub">分${c.div} ／ ${c.days}日分</span>`;
+                `<span class="vc-sub">${voiceModeText(c)} ／ ${c.days}${state.prn && c.div === 1 ? '回' : '日'}分</span>`;
       } else {
         inner = combo.map((c, j) =>
           `Rp${base + j + 1}　` + escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
-          `<span class="vc-sub">　分${c.div} ／ ${c.days}日分</span>`
+          `<span class="vc-sub">　${voiceModeText(c)} ／ ${c.days}${state.prn && c.div === 1 ? '回' : '日'}分</span>`
         ).join('');
       }
       html += `<button type="button" class="voice-cand" data-i="${i}">` +

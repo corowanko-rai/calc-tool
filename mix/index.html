@@ -128,6 +128,26 @@
     color:#fff;
   }
   .chip:active{transform:scale(.96);}
+  .prn-chip{
+    border:1px dashed var(--tap-active);
+    background:var(--paper);
+    color:var(--tap-active);
+    font-size:14px;
+    font-weight:700;
+    padding:8px 12px;
+    border-radius:8px;
+    cursor:pointer;
+    min-width:42px;
+    text-align:center;
+    font-family:inherit;
+    transition:background .12s, color .12s;
+  }
+  .prn-chip.active{
+    background:var(--tap-active);
+    border-style:solid;
+    color:#fff;
+  }
+  .prn-chip:active{transform:scale(.96);}
   .custom-input-inline{
     display:flex;
     align-items:center;
@@ -1348,6 +1368,7 @@
     読み方：<b>1日量 → 分割数 → 日数（必ず2桁）</b><br>
     例）7.2 / 4.8 / 分2 / 7日分 → 「ナナニ ヨンハチ ニ ゼロナナ」<br>
     必ず2桁で：6ml→<b>「ロクゼロ」</b>／0.6ml→<b>「ゼロロク」</b><br>
+    頓用は 1回量 →<b>「イチ」</b>→ 回数（1回5ml×10回 →「ゴゼロ イチ イチゼロ」）<br>
     Rpが複数 → <b>「つぎ」</b>で区切る／消すとき → <b>「クリア」</b><br>
     入力済みに足す → <b>「つぎ」から</b>読み始める
   </div>
@@ -1410,10 +1431,11 @@
         <div class="custom-input-inline">
           <input type="number" inputmode="numeric" id="divCustom" min="1" step="1" placeholder="他">
         </div>
+        <button type="button" class="prn-chip" id="prnChip" title="頓用（1回量×回数）">頓用</button>
       </div>
     </div>
     <div class="tap-group">
-      <div class="tap-group-title">日数</div>
+      <div class="tap-group-title" id="dayGroupTitle">日数</div>
       <div class="tap-chips" id="dayChips">
         <div class="chip" data-val="5">5日</div>
         <div class="chip active" data-val="7">7日</div>
