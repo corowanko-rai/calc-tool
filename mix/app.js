@@ -449,7 +449,8 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   // 頓用（1回量×回数）は「分1 × 回数」と計算式が完全に一致するため、
   // 計算には手を入れず、分1固定＋表示の単位だけを「回」に切り替える。
   function dayUnit(){ return state.prn ? '回' : '日'; }
-  function voiceModeText(c){ return (state.prn && c.div === 1) ? '頓用' : '分' + c.div; }
+  function voiceModeText(c, prn){ return (prn && c.div === 1) ? '頓用' : '分' + c.div; }
+  function voiceDayUnit(c, prn){ return (prn && c.div === 1) ? '回' : '日'; }
 
   function syncPrnUI(){
     const btn = document.getElementById('prnChip');
@@ -2483,10 +2484,10 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   }
 
   // 1つの処方を state に流し込む（画面の再描画はしない）
-  function voiceSetState(c){
+  function voiceSetState(c, prn){
     state.div  = c.div;
     state.days = c.days;
-    state.prn  = state.prn && c.div === 1;   // 分2以上を読み上げたら頓用モードは解除する
+    state.prn  = !!prn && c.div === 1;       // 頓用は分1のときだけ
     const next = c.drugs.map((v, i) => ({
       name: (state.drugs[i] && state.drugs[i].name) ? state.drugs[i].name : '',
       perDay: v
@@ -2498,7 +2499,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   // 確定時：入力欄に反映する
   //   処方が1つ … いま開いているRpに入れる（薬剤名は消さずに残す）
   //   処方が複数 … Rp1〜RpN として作り直す
-  function voiceApply(list, append){
+  function voiceApply(list, append, prn){
     let msg;
     if(append){
       // 「次」から読み始めた場合：今のRpはそのまま残し、続きのRpとして足す
@@ -2508,7 +2509,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
         const fresh = freshRpState();
         state.div = fresh.div; state.days = fresh.days;
         state.round = fresh.round; state.drugs = fresh.drugs;
-        voiceSetState(c);
+        voiceSetState(c, prn);
         rpList.push(cloneRpState(state));
       }
       activeRpIndex = firstNew;            // 追加した最初のRpを開いて確認しやすくする
@@ -2519,7 +2520,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
         : `Rp${firstNew + 1}を追加しました。内容をご確認ください。`;
 
     } else if(list.length === 1){
-      voiceSetState(list[0]);
+      voiceSetState(list[0], prn);
       rpList[activeRpIndex] = cloneRpState(state);
       msg = '入力しました。内容をご確認ください。';
 
@@ -2529,7 +2530,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
         const fresh = freshRpState();
         state.div = fresh.div; state.days = fresh.days;
         state.round = fresh.round; state.drugs = fresh.drugs;
-        voiceSetState(c);
+        voiceSetState(c, prn);
         built.push(cloneRpState(state));
       }
       rpList = built;
@@ -2663,38 +2664,58 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     return combos;
   }
 
+  // 分1の定期服用は実際にはほとんどないため（レボセチリジンの6ヵ月以上1歳未満など）、
+  // 分1と読めたときは「頓用」の候補も並べて選べるようにする。数値は同じで表示だけが変わる。
+  function voiceExpandPrn(combos){
+    const out = [];
+    for(const combo of combos){
+      const hasDiv1 = combo.some(c => c.div === 1);
+      if(!hasDiv1){ out.push({ combo, prn: false }); continue; }
+      out.push({ combo, prn: true });    // 頓用のほうが出やすいので先に置く
+      out.push({ combo, prn: false });
+    }
+    return out;
+  }
+
   function voiceRenderCandidates(heard, digits, combos, append){
-    const top  = combos.slice(0, 3);
+    const top  = voiceExpandPrn(combos.slice(0, 3)).slice(0, 4);
+    const prnSplit = combos.length === 1 && top.length > 1;
     const base = append ? rpList.length : 0;   // 追加のときは今のRp数の続きから番号を振る
     let html = `<div class="voice-heard">聞き取り：${escapeHtml(heard)}　→　数字 ${escapeHtml(digits)}</div>`;
     html += '<div class="voice-cands">';
-    top.forEach((combo, i) => {
+    top.forEach((v, i) => {
+      const combo = v.combo, prn = v.prn;
       let inner;
       if(combo.length === 1 && !append){
         const c = combo[0];
-        inner = escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
-                `<span class="vc-sub">${voiceModeText(c)} ／ ${c.days}${state.prn && c.div === 1 ? '回' : '日'}分</span>`;
+        inner = escapeHtml(c.drugs.map(x => formatNum(x) + 'ml').join(' ／ ')) +
+                `<span class="vc-sub">${voiceModeText(c, prn)} ／ ${c.days}${voiceDayUnit(c, prn)}分</span>`;
       } else {
         inner = combo.map((c, j) =>
-          `Rp${base + j + 1}　` + escapeHtml(c.drugs.map(v => formatNum(v) + 'ml').join(' ／ ')) +
-          `<span class="vc-sub">　${voiceModeText(c)} ／ ${c.days}${state.prn && c.div === 1 ? '回' : '日'}分</span>`
+          `Rp${base + j + 1}　` + escapeHtml(c.drugs.map(x => formatNum(x) + 'ml').join(' ／ ')) +
+          `<span class="vc-sub">　${voiceModeText(c, prn)} ／ ${c.days}${voiceDayUnit(c, prn)}分</span>`
         ).join('');
       }
-      html += `<button type="button" class="voice-cand" data-i="${i}">` +
-              `${top.length > 1 ? `候補${i+1}` : ''}${inner}</button>`;
+      // 頓用と分1の2択だけのときは「候補1/2」ではなく中身で見分けられるのでラベルを出さない
+      const tag = (top.length > 1 && !prnSplit) ? `候補${i+1}` : '';
+      html += `<button type="button" class="voice-cand" data-i="${i}">${tag}${inner}</button>`;
     });
     html += '</div>';
     html += '<button type="button" class="voice-retry" id="voiceRetryBtn">もう一度 読み上げる</button>';
     voiceResult.innerHTML = html;
 
     voiceResult.querySelectorAll('.voice-cand').forEach(btn => {
-      btn.addEventListener('click', () => voiceApply(top[parseInt(btn.dataset.i, 10)], append));
+      btn.addEventListener('click', () => {
+        const v = top[parseInt(btn.dataset.i, 10)];
+        voiceApply(v.combo, append, v.prn);
+      });
     });
     const retry = document.getElementById('voiceRetryBtn');
     if(retry) retry.addEventListener('click', () => voiceStart());
 
     voiceSetStatus(
-      top.length > 1 ? '解釈が複数あります。正しいものを選んでください。'
+      prnSplit       ? '分1は頓用の可能性もあります。どちらか選んでください。'
+      : top.length > 1 ? '解釈が複数あります。正しいものを選んでください。'
       : append       ? `今のRpは残したまま Rp${base + 1} として追加します。`
       :                '内容を確認してタップすると入力されます。', false);
   }
