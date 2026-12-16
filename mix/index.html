@@ -41,7 +41,7 @@
     -webkit-tap-highlight-color:transparent;
   }
   body{
-    padding:14px 12px 40px;
+    padding:14px 12px 96px;   /* 追従マイクボタンのぶん下に余白 */
     max-width:520px;
     margin:0 auto;
   }
@@ -1280,6 +1280,24 @@
     transition:background .15s, transform .1s;
   }
   .voice-mic-btn:active{transform:scale(.94);}
+  /* 画面のどこからでも押せる追従マイク（カード内のマイクが画面外のときだけ出る） */
+  .voice-fab{
+    position:fixed;
+    right:calc(14px + env(safe-area-inset-right, 0px));
+    bottom:calc(18px + env(safe-area-inset-bottom, 0px));
+    width:60px; height:60px;
+    border:none; border-radius:50%;
+    background:var(--accent-deep); color:#fff;
+    font-size:26px; line-height:1;
+    display:none; align-items:center; justify-content:center;
+    box-shadow:0 4px 14px rgba(28,43,46,.32);
+    z-index:50; cursor:pointer;
+    transition:background .15s, transform .1s;
+  }
+  .voice-fab.show{ display:flex; }
+  .voice-fab:active{ transform:scale(.94); }
+  .voice-fab.listening{ background:var(--warn); animation:voicePulse 1.1s ease-out infinite; }
+  .voice-fab.waiting{ background:#8a7b45; }
   .voice-mic-btn.listening{
     background:var(--warn);
     animation:voicePulse 1.1s ease-in-out infinite;
@@ -1579,6 +1597,8 @@
 <script src="app.js"></script>
 
 
+
+<button type="button" class="voice-fab" id="voiceFab" aria-label="音声入力" title="音声入力">🎤</button>
 
 </body>
 </html>

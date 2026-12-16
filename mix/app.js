@@ -445,6 +445,25 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     });
   }
 
+  // ---------- 画面の自動スクロール ----------
+  // 結果や候補は画面の下にあることが多いので、確定したらそこまで運ぶ
+  function smoothScrollTo(el, offset){
+    if(!el || typeof el.getBoundingClientRect !== 'function') return;
+    if(typeof window.scrollTo !== 'function') return;
+    const r = el.getBoundingClientRect();
+    const y = r.top + (window.pageYOffset || window.scrollY || 0) - (offset || 12);
+    try{ window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' }); }
+    catch(e){ window.scrollTo(0, Math.max(0, y)); }
+  }
+  function scrollToResult(){
+    const el = document.getElementById('resultArea');
+    if(!el || !el.innerHTML.trim()) return;   // 結果がまだ無いときは動かさない
+    smoothScrollTo(el, 12);
+  }
+  function scrollToVoice(){
+    smoothScrollTo(document.getElementById('voiceCard'), 12);
+  }
+
   // ---------- 頓用モード ----------
   // 頓用（1回量×回数）は「分1 × 回数」と計算式が完全に一致するため、
   // 計算には手を入れず、分1固定＋表示の単位だけを「回」に切り替える。
@@ -1898,6 +1917,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     render();
 
     showToast(presetToastTop, `「${preset.name}」を適用しました`);
+    scrollToResult();
   }
 
   function saveCurrentAsPreset(){
@@ -2635,6 +2655,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
 
     voiceResult.innerHTML = '';
     voiceSetStatus(msg, false);
+    scrollToResult();
   }
 
   // 「クリア」と言われたとき：タップで確定するまで消さない
@@ -2651,6 +2672,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       voiceSetStatus('タップして処方を読み上げ', false);
     });
     voiceSetStatus('クリアしますか？　ボタンをタップすると消去します。', false);
+    scrollToVoice();
   }
 
   function voiceDoClear(){
@@ -2814,6 +2836,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       : top.length > 1 ? '解釈が複数あります。正しいものを選んでください。'
       : append       ? `今のRpは残したまま Rp${base + 1} として追加します。`
       :                '内容を確認してタップすると入力されます。', false);
+    scrollToVoice();
   }
 
   // 「次」で終わったか（続きを待つべきか）を判定する
@@ -2916,6 +2939,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       parts.push(`${before.days}${unitOf(before.div, before.prn)}分 → ${state.days}${unitOf(state.div, state.prn)}分`);
     voiceResult.innerHTML = '';
     voiceSetStatus(parts.length ? `${parts.join('、')} に変更しました。` : '変更しました。', false);
+    scrollToResult();
   }
 
   function voiceRenderChange(heard, digits, ch){
@@ -2943,6 +2967,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     voiceSetStatus(variants.length > 1
       ? '分1は頓用の可能性もあります。どちらか選んでください。'
       : '用法・日数の変更です。タップで反映します。', false);
+    scrollToVoice();
   }
 
   // 区切って解釈 → だめなら区切り無しでもう一度試す。
@@ -3000,6 +3025,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     const retry = document.getElementById('voiceRetryBtn');
     if(retry) retry.addEventListener('click', () => voiceStart());
     voiceSetStatus('うまく聞き取れませんでした。入力欄は変更していません。', true);
+    scrollToVoice();
   }
 
   // ---- 音声認識本体 ----
@@ -3015,6 +3041,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   function voiceStart(resume){
     if(!VoiceSR) return;
     if(voiceListening){ voiceStop(); return; }
+    scrollToVoice();                       // どこから押しても音声カードまで運ぶ
 
     if(!resume){
       voiceResetBuffer();
@@ -3032,8 +3059,8 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
 
     recog.onstart = () => {
       voiceListening = true;
-      voiceMicBtn.classList.remove('waiting');
-      voiceMicBtn.classList.add('listening');
+      voiceMicClass('waiting', false);
+      voiceMicClass('listening', true);
       voiceSetStatus(voiceSegments.length
         ? `聞き取り中…　Rp${voiceSegments.length + 1} をどうぞ`
         : '聞き取り中…　処方を読み上げてください', false);
@@ -3063,12 +3090,12 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     };
     recog.onend = () => {
       voiceListening = false;
-      voiceMicBtn.classList.remove('listening');
+      voiceMicClass('listening', false);
 
       // 「次」で終わっていたら、続きを聞くために自動で再開する
       if(voiceResume){
         voiceResume = false;
-        voiceMicBtn.classList.add('waiting');
+        voiceMicClass('waiting', true);
         voiceSetStatus(`Rp${voiceSegments.length}まで聞き取りました。続けて次の処方をどうぞ`, false);
         voiceResult.innerHTML =
           '<button type="button" class="voice-retry" id="voiceDoneBtn">ここまでで入力する</button>';
@@ -3081,7 +3108,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
         setTimeout(() => voiceStart(true), 150);
         return;
       }
-      voiceMicBtn.classList.remove('waiting');
+      voiceMicClass('waiting', false);
       if(voiceStatus.textContent.indexOf('聞き取り中') === 0){
         voiceSetStatus('タップして処方を読み上げ', false);
       }
@@ -3091,9 +3118,40 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     catch(e){ voiceSetStatus('音声入力を開始できませんでした。', true); }
   }
 
+  // ---------- 追従マイク（画面のどこからでも音声入力） ----------
+  const voiceFab = document.getElementById('voiceFab');
+
+  // カード内のマイクが画面に見えているときは追従マイクを出さない
+  function updateVoiceFab(){
+    if(!voiceFab) return;
+    if(!VoiceSR || !voiceCard || voiceCard.style.display === 'none'){
+      voiceFab.classList.remove('show');
+      return;
+    }
+    let visible = false;
+    if(voiceMicBtn && typeof voiceMicBtn.getBoundingClientRect === 'function'){
+      const r = voiceMicBtn.getBoundingClientRect();
+      const vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+      visible = (r.height > 0 || r.width > 0) && r.bottom > 0 && r.top < vh;
+    }
+    voiceFab.classList.toggle('show', !visible);
+  }
+
+  // マイクの状態（聞いています／続きを待っています）を追従マイクにも映す
+  function voiceMicClass(name, on){
+    if(voiceMicBtn) voiceMicBtn.classList.toggle(name, !!on);
+    if(voiceFab)    voiceFab.classList.toggle(name, !!on);
+  }
+
   if(VoiceSR && voiceCard){
     voiceCard.style.display = '';          // 対応端末でのみ表示する
     voiceMicBtn.addEventListener('click', () => voiceStart());
+    if(voiceFab){
+      voiceFab.addEventListener('click', () => voiceStart());
+      window.addEventListener('scroll', updateVoiceFab, { passive: true });
+      window.addEventListener('resize', updateVoiceFab);
+    }
+    updateVoiceFab();
   }
   // 非対応ブラウザではカードごと隠れ、手入力だけで従来どおり使える
 })();
