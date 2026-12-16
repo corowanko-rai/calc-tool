@@ -7,7 +7,7 @@
 //
 // アプリを更新したらCACHE_NAMEの数字を上げること（古いキャッシュが自動で破棄される）。
 
-const CACHE_NAME = 'mix-calc-v12';
+const CACHE_NAME = 'mix-calc-v13';
 const APP_SHELL = [
   './',
   './index.html',

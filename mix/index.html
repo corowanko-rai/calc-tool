@@ -762,6 +762,34 @@
     font-weight:500;
     opacity:.75;
   }
+  .preset-sheet-bg{
+    position:fixed; inset:0; background:rgba(28,34,30,.45);
+    display:none; align-items:flex-end; justify-content:center; z-index:60;
+  }
+  .preset-sheet-bg.show{ display:flex; }
+  .preset-sheet{
+    width:100%; max-width:520px; background:var(--paper);
+    border-radius:16px 16px 0 0; padding:16px 16px 22px;
+    box-shadow:0 -6px 24px rgba(0,0,0,.18);
+  }
+  .preset-sheet h4{
+    margin:0 0 4px; font-size:15px; color:var(--ink);
+  }
+  .preset-sheet .ps-sub{
+    font-size:12px; color:#8d8676; margin-bottom:12px;
+  }
+  .preset-sheet button{
+    display:block; width:100%; text-align:left;
+    font-family:inherit; font-size:15px; font-weight:700;
+    padding:13px 14px; margin-bottom:8px;
+    border:1px solid var(--line); border-radius:10px;
+    background:#fff; color:var(--ink); cursor:pointer;
+  }
+  .preset-sheet button .ps-note{
+    display:block; font-size:11.5px; font-weight:500; color:#8d8676; margin-top:2px;
+  }
+  .preset-sheet button.ps-danger{ color:var(--warn); border-color:var(--warn); }
+  .preset-sheet button.ps-cancel{ text-align:center; color:#8d8676; font-weight:600; margin-bottom:0; }
   .preset-empty-note{
     font-size:12px;
     color:#a49d8c;
@@ -1369,6 +1397,7 @@
     例）7.2 / 4.8 / 分2 / 7日分 → 「ナナニ ヨンハチ ニ ゼロナナ」<br>
     必ず2桁で：6ml→<b>「ロクゼロ」</b>／0.6ml→<b>「ゼロロク」</b><br>
     頓用は 1回量 →<b>「イチ」</b>→ 回数（1回5ml×10回 →「ゴゼロ イチ イチゼロ」）<br>
+    用法・日数だけ変える → <b>「ヘンコウ ニ ゼロゴ」</b>（分2・5日分／1桁なら用法だけ・2桁なら日数だけ）<br>
     Rpが複数 → <b>「つぎ」</b>で区切る／消すとき → <b>「クリア」</b><br>
     入力済みに足す → <b>「つぎ」から</b>読み始める
   </div>
@@ -1378,6 +1407,16 @@
 <div class="preset-card preset-card-select" id="presetSelectCard">
   <span class="section-label">定型処方（タップで一括入力）</span>
   <div class="preset-chips" id="presetChips"></div>
+  <div class="preset-sheet-bg" id="presetSheetBg">
+    <div class="preset-sheet">
+      <h4 id="presetSheetTitle"></h4>
+      <div class="ps-sub" id="presetSheetSub"></div>
+      <button type="button" id="presetRenameBtn">名前を変更</button>
+      <button type="button" id="presetOverwriteBtn">今の画面の内容で上書き<span class="ps-note" id="presetOverwriteNote"></span></button>
+      <button type="button" class="ps-danger" id="presetDeleteBtn">削除</button>
+      <button type="button" class="ps-cancel" id="presetSheetCancel">閉じる</button>
+    </div>
+  </div>
   <div class="preset-empty-note" id="presetEmptyNote">まだ保存された処方はありません。下部の「今の内容を保存」から登録できます。</div>
   <div class="preset-toast" id="presetToastTop"></div>
 </div>

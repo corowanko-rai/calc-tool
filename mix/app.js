@@ -1751,11 +1751,103 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     setTimeout(()=>el.classList.remove('show'), duration || 1800);
   }
 
+  // ---------- 定型処方の編集（長押しメニュー） ----------
+  const presetSheetBg    = document.getElementById('presetSheetBg');
+  const presetSheetTitle = document.getElementById('presetSheetTitle');
+  const presetSheetSub   = document.getElementById('presetSheetSub');
+  let presetSheetIdx = -1;
+
+  function presetSummary(p){
+    const mode = p.prn ? '頓用' : '分' + p.div;
+    const unit = p.prn ? '回' : '日';
+    const list = p.drugs.filter(d=>d.perDay > 0)
+      .map(d=>`${d.name || '（無名）'} ${formatNum(d.perDay)}ml`).join('／');
+    return `${mode}・${p.days}${unit}分　${list || '薬剤なし'}`;
+  }
+
+  function currentRpSummary(){
+    const mode = state.prn ? '頓用' : '分' + state.div;
+    const unit = state.prn ? '回' : '日';
+    const list = state.drugs.filter(d=>d.perDay > 0)
+      .map(d=>`${d.name || '（無名）'} ${formatNum(d.perDay)}ml`).join('／');
+    return `${mode}・${state.days}${unit}分　${list || '薬剤なし'}`;
+  }
+
+  function openPresetSheet(idx){
+    if(!presets[idx]) return;
+    presetSheetIdx = idx;
+    presetSheetTitle.textContent = presets[idx].name;
+    presetSheetSub.textContent = presetSummary(presets[idx]);
+    const note = document.getElementById('presetOverwriteNote');
+    if(note) note.textContent = '今：' + currentRpSummary();
+    presetSheetBg.classList.add('show');
+  }
+  function closePresetSheet(){
+    presetSheetBg.classList.remove('show');
+    presetSheetIdx = -1;
+  }
+
+  if(presetSheetBg){
+    presetSheetBg.addEventListener('click', (e)=>{ if(e.target === presetSheetBg) closePresetSheet(); });
+    document.getElementById('presetSheetCancel').addEventListener('click', closePresetSheet);
+
+    document.getElementById('presetRenameBtn').addEventListener('click', ()=>{
+      const idx = presetSheetIdx;
+      if(!presets[idx]) return;
+      const name = (prompt('新しい処方名', presets[idx].name) || '').trim();
+      if(!name) return;
+      const dup = presets.findIndex(p=>p.name === name);
+      if(dup >= 0 && dup !== idx){ alert('同じ名前の定型処方があります'); return; }
+      presets[idx].name = name;
+      savePresets(presets);
+      renderPresetChips();
+      closePresetSheet();
+      showToast(presetToastTop, `「${name}」に変更しました`);
+    });
+
+    document.getElementById('presetOverwriteBtn').addEventListener('click', ()=>{
+      const idx = presetSheetIdx;
+      if(!presets[idx]) return;
+      if(!state.drugs.some(d=>d.perDay > 0)){
+        alert('薬剤の1日量を入力してから上書きしてください');
+        return;
+      }
+      const name = presets[idx].name;
+      if(!confirm(`「${name}」を今の画面の内容で上書きしますか？\n\n${currentRpSummary()}`)) return;
+      presets[idx] = {
+        name,
+        div: state.div,
+        prn: state.prn,
+        days: state.days,
+        round: state.round,
+        drugs: state.drugs.filter(d=>d.perDay > 0).map(d=>({name:d.name, perDay:d.perDay}))
+      };
+      savePresets(presets);
+      renderPresetChips();
+      closePresetSheet();
+      showToast(presetToastTop, `「${name}」を上書きしました`);
+    });
+
+    document.getElementById('presetDeleteBtn').addEventListener('click', ()=>{
+      const idx = presetSheetIdx;
+      if(!presets[idx]) return;
+      const name = presets[idx].name;
+      if(!confirm(`「${name}」を削除しますか？`)) return;
+      presets.splice(idx, 1);
+      savePresets(presets);
+      renderPresetChips();
+      closePresetSheet();
+      showToast(presetToastTop, `「${name}」を削除しました`);
+    });
+  }
+
   function renderPresetChips(){
     presetEmptyNote.style.display = presets.length === 0 ? 'block' : 'none';
     presetChipsEl.innerHTML = presets.map((p, i)=>{
       const drugCount = p.drugs.filter(d=>d.perDay>0).length;
-      return `<span class="preset-chip" data-idx="${i}">${escapeHtml(p.name)}<span class="preset-meta">分${p.div}・${p.days}日・${drugCount}剤</span></span>`;
+      const mode = p.prn ? '頓用' : '分' + p.div;
+      const unit = p.prn ? '回' : '日';
+      return `<span class="preset-chip" data-idx="${i}">${escapeHtml(p.name)}<span class="preset-meta">${mode}・${p.days}${unit}・${drugCount}剤</span></span>`;
     }).join('');
 
     // タップ = 適用、長押し = 削除
@@ -1767,12 +1859,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
         longPressed = false;
         pressTimer = setTimeout(()=>{
           longPressed = true;
-          const idx = parseInt(chip.dataset.idx, 10);
-          if(confirm(`「${presets[idx].name}」を削除しますか？`)){
-            presets.splice(idx,1);
-            savePresets(presets);
-            renderPresetChips();
-          }
+          openPresetSheet(parseInt(chip.dataset.idx, 10));
         }, 600);
       };
       const cancelPress = ()=>{
@@ -2594,6 +2681,12 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   // それは「つぎ」（またはその誤認識）とみなす。
   // 「次」は「月」「突き」などに誤認識されることが実機で確認されているため。
   const VOICE_SEP = '\u0001';
+  const VOICE_CHG = '\u0002';
+  // 「ヘンコウ」とその誤認識。数字が3桁以下なら、語が何に化けても変更として扱う
+  const VOICE_CHANGE_WORDS = [
+    'ヘンコウして','へんこうして','変更して',
+    'ヘンコウ','へんこう','変更','ヘンコー','へんこー','返校','偏向','変向','変光','平衡','変更して'
+  ].sort((x, y) => y.length - x.length);
   const VOICE_NEXT_WORDS = [
     'それから','つづいて','続いて','そして',
     'つぎ','ツギ','次ぎ','次','つづき','続き',
@@ -2607,17 +2700,19 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
   // 読み上げを「数字のかたまり」と「区切り」に分解する
   function voiceTokenize(text){
     let s = String(text || '');
+    for(const w of VOICE_CHANGE_WORDS) s = s.split(w).join(VOICE_CHG);
     for(const w of VOICE_NEXT_WORDS)  s = s.split(w).join(VOICE_SEP);
     for(const w of VOICE_GLUE_WORDS)  s = s.split(w).join('');
     // 長音を消す前に読みを数字へ（「キュー」＝9 を壊さないため）
     s = voicePreNormalize(s).replace(VOICE_GLUE_CHARS, '');
 
     const parts = [];
-    let cur = '', lead = false, tail = false, sawDigit = false, onlySep = s.length > 0;
+    let cur = '', lead = false, tail = false, sawDigit = false, onlySep = s.length > 0, chg = false;
     for(const ch of s){
       if(ch >= '0' && ch <= '9'){
         cur += ch; sawDigit = true; tail = false; onlySep = false;
       } else {
+        if(ch === VOICE_CHG && !sawDigit) chg = true;
         if(ch !== VOICE_SEP) onlySep = false;
         if(cur){ parts.push(cur); cur = ''; }
         else if(!sawDigit) lead = true;
@@ -2627,6 +2722,7 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     if(cur) parts.push(cur);
     return {
       parts,
+      chg: chg && parts.length > 0,
       lead: lead && parts.length > 0,
       tail: (tail && parts.length > 0) || onlySep   // 「つぎ」だけで終わった発話も待機にする
     };
@@ -2740,6 +2836,15 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
       for(const heard of alternatives){
         if(voiceIsClearCommand(heard)){ voiceRenderClear(); return; }
       }
+      // 「ヘンコウ」：処方の読み上げは5桁以上なので、頭に語が付いた3桁以下は変更とみなす
+      for(const alt of alternatives){
+        const t = voiceTokenize(alt);
+        const dg = t.parts.join('');
+        if(dg.length >= 1 && dg.length <= 3 && (t.chg || t.lead)){
+          const ch = voiceParseChange(dg);
+          if(ch){ voiceResetBuffer(); voiceRenderChange(alt, dg, ch); return; }
+        }
+      }
       // 「次」から読み始めたら、今のRpは残して続きのRpとして足す
       // （今のRpが空のときは、そのまま今のRpに入れる）
       voiceAppendMode = voiceStartsWithNext(alternatives[0] || '') && rpHasContent(state);
@@ -2775,6 +2880,69 @@ ${formatNum(roundedPerDoseFixed)}ml × ${totalDoses}回 = <b>${formatNum(finalTo
     // 「次」で分けて読み上げた場合は、ためた断片と合わせて確定する
     voiceSegments = voiceSegments.concat(voiceSplitRx(heard));
     voiceFinalize();
+  }
+
+  // ---- 「ヘンコウ」：用法・日数だけを変える ----
+  // 桁数で何を変えるか決める（分割数は1桁、日数は2桁という既存ルールのおかげで曖昧さがない）
+  //   1桁 → 分割数だけ ／ 2桁 → 日数だけ ／ 3桁 → 分割数＋日数
+  function voiceParseChange(digits){
+    let div = null, days = null;
+    if(digits.length === 1)      { div = parseInt(digits, 10); }
+    else if(digits.length === 2) { days = parseInt(digits, 10); }
+    else if(digits.length === 3) { div = parseInt(digits[0], 10); days = parseInt(digits.slice(1), 10); }
+    else return null;
+    if(div !== null  && VOICE_DIV_OK.indexOf(div) === -1) return null;
+    if(days !== null && !VOICE_DAYS_OK.has(days)) return null;
+    if(div === null && days === null) return null;
+    return { div, days };
+  }
+
+  function voiceApplyChange(ch, prn){
+    const before = { div: state.div, days: state.days, prn: state.prn };
+    if(ch.div !== null)  state.div  = ch.div;
+    if(ch.days !== null) state.days = ch.days;
+    state.prn = !!prn && state.div === 1;
+    rpList[activeRpIndex] = cloneRpState(state);
+    syncPrnUI();
+    syncChipUI('divChips','divCustom', state.div);
+    syncChipUI('dayChips','dayCustom', state.days);
+    render();
+    const modeOf = (d, p) => (p && d === 1) ? '頓用' : '分' + d;
+    const unitOf = (d, p) => (p && d === 1) ? '回' : '日';
+    const parts = [];
+    if(modeOf(before.div, before.prn) !== modeOf(state.div, state.prn))
+      parts.push(`${modeOf(before.div, before.prn)} → ${modeOf(state.div, state.prn)}`);
+    if(before.days !== state.days || unitOf(before.div, before.prn) !== unitOf(state.div, state.prn))
+      parts.push(`${before.days}${unitOf(before.div, before.prn)}分 → ${state.days}${unitOf(state.div, state.prn)}分`);
+    voiceResult.innerHTML = '';
+    voiceSetStatus(parts.length ? `${parts.join('、')} に変更しました。` : '変更しました。', false);
+  }
+
+  function voiceRenderChange(heard, digits, ch){
+    const newDiv  = (ch.div  !== null) ? ch.div  : state.div;
+    const newDays = (ch.days !== null) ? ch.days : state.days;
+    // 分1は頓用の可能性もあるので、処方の読み上げと同じく2択で出す
+    const variants = (newDiv === 1) ? [true, false] : [false];
+    let html = `<div class="voice-heard">聞き取り：${escapeHtml(heard)}　→　変更 ${escapeHtml(digits)}</div>`;
+    html += '<div class="voice-cands">';
+    variants.forEach((prn, i)=>{
+      const mode = (prn && newDiv === 1) ? '頓用' : '分' + newDiv;
+      const unit = (prn && newDiv === 1) ? '回' : '日';
+      html += `<button type="button" class="voice-cand" data-i="${i}">` +
+              `${mode} ／ ${newDays}${unit}分` +
+              `<span class="vc-sub">薬剤はそのまま、用法と日数だけ変えます</span></button>`;
+    });
+    html += '</div>';
+    html += `<button type="button" class="voice-retry" id="voiceRetry">もう一度 読み上げる</button>`;
+    voiceResult.innerHTML = html;
+    voiceResult.querySelectorAll('.voice-cand').forEach(btn=>{
+      btn.addEventListener('click', ()=> voiceApplyChange(ch, variants[parseInt(btn.dataset.i, 10)]));
+    });
+    const retry = document.getElementById('voiceRetry');
+    if(retry) retry.addEventListener('click', ()=> voiceStart());
+    voiceSetStatus(variants.length > 1
+      ? '分1は頓用の可能性もあります。どちらか選んでください。'
+      : '用法・日数の変更です。タップで反映します。', false);
   }
 
   // 区切って解釈 → だめなら区切り無しでもう一度試す。
