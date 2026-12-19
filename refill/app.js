@@ -558,7 +558,7 @@
     $('svOrg').textContent = S.org;
     const body = $('svBody');
     body.replaceChildren();
-    body.appendChild(el('div', 'sv-where', '該当箇所：' + S.where + '（黄色は、このツールで付けた強調です）'));
+    body.appendChild(el('div', 'sv-where', '該当箇所：' + S.where + '（黄色は、このツールで付けた強調です。〔要約〕は原文ではなく、このツールでまとめた要旨です）'));
     let focusEl = null;
     S.excerpts.forEach(function (ex) {
       const box = el('div', 'sv-ex');
@@ -566,7 +566,16 @@
       box.appendChild(el('div', 'lb', ex.label));
       if (ex.q) box.appendChild(el('div', 'q', ex.q));
       const tx = el('div', 'tx');
-      ex.body.forEach(function (part) { tx.appendChild(part.hl ? el('mark', null, part.t) : document.createTextNode(part.t)); });
+      ex.body.forEach(function (part) {
+        if (part.sum) {
+          const sp = el('span', 'sum');
+          sp.appendChild(el('span', 'sum-k', '〔要約〕'));
+          sp.appendChild(document.createTextNode(part.t));
+          tx.appendChild(sp);
+        } else {
+          tx.appendChild(part.hl ? el('mark', null, part.t) : document.createTextNode(part.t));
+        }
+      });
       box.appendChild(tx);
       if (ex.id === focusId) { box.classList.add('focus'); focusEl = box; }
       body.appendChild(box);
@@ -581,9 +590,9 @@
       body.appendChild(a);
     }
     if (S.linkNote) body.appendChild(el('div', 'sv-note', S.linkNote));
-    body.appendChild(el('div', 'sv-legal', key === 'kyoto'
-      ? '出典を示した引用です。質問は要約しています。'
-      : '出典：' + S.credit + '（' + S.url + '）。原文から一部を抜き出し、強調を加えています（法令・通知は著作権法第13条により著作権の対象外。厚生労働省ホームページの利用規約に従って掲載）。'));
+    body.appendChild(el('div', 'sv-legal', S.legal === 'quote'
+      ? '出典を示した短い引用です。質問や記入例は、このツールで要約しています。'
+      : '出典：' + S.credit + '（' + S.url + '）。原文から一部を抜き出し、強調と要約を加えています（法令・告示・通知は著作権法第13条により著作権の対象外。官公庁の資料は、各ホームページの利用規約に従って掲載）。'));
     if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
     else dlg.setAttribute('open', '');
     dlg.scrollTop = 0;
@@ -595,6 +604,91 @@
   function closeSource() {
     const dlg = $('srcDialog');
     if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open');
+  }
+
+  /* ---------------- チェックリスト ----------------
+     データは checklist.js。チェックは画面を開いている間だけ覚える（保存しない）。 */
+  const ck = { mode: 'now', checked: new Set(), key: '' };
+  function ckVisible(item) {
+    const L = window.RefillChecklist;
+    return ck.mode === 'all' || L.applies(item.when, state.turn, state.uses);
+  }
+  function ckUpdateCount() {
+    const L = window.RefillChecklist;
+    if (!L) return;
+    let n = 0, done = 0;
+    L.GROUPS.forEach(function (g) { g.items.forEach(function (it) { if (ckVisible(it)) { n++; if (ck.checked.has(it.id)) done++; } }); });
+    const turnText = state.turn + '回目（総使用回数' + state.uses + '回）';
+    $('ckState').textContent = (ck.mode === 'now' ? turnText + '：' : 'すべて：') + done + '/' + n + ' 確認済み';
+  }
+  function renderChecklist() {
+    const L = window.RefillChecklist;
+    if (!L) return;
+    const key = ck.mode + ':' + state.turn + ':' + state.uses;
+    if (key === ck.key) { ckUpdateCount(); return; }
+    ck.key = key;
+    const last = state.turn === state.uses;
+    $('ckNow').textContent = ck.mode === 'now'
+      ? '今回（' + state.turn + '回目' + (last ? '・最終回' : '') + '、総使用回数' + state.uses + '回）に当てはまる項目だけを表示しています。上の「総使用回数」「今回」を切り替えると、項目も変わります。'
+      : 'すべての回の項目を表示しています。各項目の右上に、当てはまる回を書いています。';
+    const host = $('ckBody');
+    host.replaceChildren();
+    L.GROUPS.forEach(function (g, gi) {
+      const items = g.items.filter(ckVisible);
+      if (!items.length) return;
+      const grp = el('div', 'ck-group');
+      grp.appendChild(el('div', 'ck-gt', (gi + 1) + '. ' + g.title));
+      items.forEach(function (it) {
+        const box = el('div', 'ck-item' + (ck.checked.has(it.id) ? ' done' : ''));
+        const head = el('div', 'ck-head');
+        const lab = el('label', 'ck-line');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = ck.checked.has(it.id);
+        cb.addEventListener('change', function () {
+          if (cb.checked) ck.checked.add(it.id); else ck.checked.delete(it.id);
+          box.classList.toggle('done', cb.checked);
+          ckUpdateCount();
+        });
+        lab.appendChild(cb);
+        lab.appendChild(el('span', 'ck-text', it.text));
+        head.appendChild(lab);
+        const tags = el('div', 'ck-tags');
+        tags.appendChild(el('span', 'ck-tag when', L.WHEN_LABEL[it.when] || ''));
+        tags.appendChild(el('span', 'ck-tag ' + (it.kind === 'rec' ? 'rec' : 'rule'), it.kind === 'rec' ? '推奨' : '規定'));
+        head.appendChild(tags);
+        box.appendChild(head);
+
+        const more = el('details', 'ck-more');
+        more.appendChild(el('summary', null, '根拠と補足'));
+        const inner = el('div', 'ck-inner');
+        if (it.notes && it.notes.length) {
+          const ul = el('ul', 'ck-notes');
+          it.notes.forEach(function (n) { ul.appendChild(el('li', null, n)); });
+          inner.appendChild(ul);
+        }
+        if (it.refs && it.refs.length) {
+          const refs = el('div', 'src-list');
+          refs.appendChild(el('span', 'src-k', '根拠の資料（押すと該当部分を表示）'));
+          it.refs.forEach(function (rf) {
+            const b = el('button', 'src-btn', rf.label);
+            b.type = 'button';
+            b.dataset.src = rf.src;
+            b.dataset.focus = rf.focus;
+            b.addEventListener('click', function () { openSource(rf.src, rf.focus); });
+            refs.appendChild(b);
+          });
+          inner.appendChild(refs);
+        } else {
+          inner.appendChild(el('div', 'ck-nosrc', '公的な規定は見当たりませんでした（参考サイトの推奨）。'));
+        }
+        more.appendChild(inner);
+        box.appendChild(more);
+        grp.appendChild(box);
+      });
+      host.appendChild(grp);
+    });
+    ckUpdateCount();
   }
 
   /* ---------------- 部品の組み立て ---------------- */
@@ -614,7 +708,7 @@
     Array.prototype.forEach.call(host.children, function (b) { b.setAttribute('aria-pressed', b.dataset.v === cur ? 'true' : 'false'); });
   }
   function refreshSegs() {
-    ['usesSeg', 'turnSeg', 'srcSeg', 'modeSeg'].forEach(function (id) { refreshSeg($(id)); });
+    ['usesSeg', 'turnSeg', 'srcSeg', 'modeSeg', 'ckModeSeg'].forEach(function (id) { refreshSeg($(id)); });
     const t3 = $('turnSeg').querySelector('[data-v="3"]');
     t3.disabled = state.uses < 3;
   }
@@ -626,7 +720,7 @@
   }
   function renderAll() {
     refreshChips();
-    if (state.tab === 'refill') renderRefill(); else renderDays();
+    if (state.tab === 'refill') { renderRefill(); renderChecklist(); } else renderDays();
     renderFigures();
   }
 
@@ -636,6 +730,9 @@
     function (v) { state.turn = v; });
   seg($('srcSeg'), [{ v: 'written', label: '処方箋の記載' }, { v: 'calc', label: '前回調剤日から' }], function () { return state.src; },
     function (v) { state.src = v; });
+  seg($('ckModeSeg'), [{ v: 'now', label: '今回の分だけ' }, { v: 'all', label: 'すべての回' }], function () { return ck.mode; },
+    function (v) { ck.mode = v; });
+  $('ckReset').addEventListener('click', function () { ck.checked.clear(); ck.key = ''; renderChecklist(); });
   seg($('modeSeg'), [{ v: 'between', label: '2つの日付の間' }, { v: 'after', label: '〇日後' }, { v: 'before', label: '〇日前' }], function () { return state.mode; },
     function (v) { state.mode = v; });
 

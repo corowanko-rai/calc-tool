@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="style.css">
 <script src="core.js" defer></script>
 <script src="sources.js" defer></script>
+<script src="checklist.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -70,6 +71,19 @@
     </div>
 
     <div id="refillOut" aria-live="polite"></div>
+
+    <details class="card basis ck" id="checkBox">
+      <summary><span class="section-label">チェックリスト</span><span class="state" id="ckState"></span></summary>
+      <div class="hint">調剤の流れにそって、確かめることを並べました。「根拠と補足」を開くと、なぜ必要かと、根拠の資料（押すと該当部分を表示）が見られます。チェックは保存しません。</div>
+      <div class="row ck-mode"><div class="lb">表示</div><div class="seg" id="ckModeSeg"></div></div>
+      <div class="ck-now" id="ckNow"></div>
+      <div id="ckBody"></div>
+      <div class="ck-foot">
+        <span class="ck-legend"><span class="ck-tag rule">規定</span>公的な規定がある項目　<span class="ck-tag rec">推奨</span>参考サイトなどの推奨（公的な規定は見当たらない）</span>
+        <button type="button" class="ck-reset" id="ckReset">チェックをすべて外す</button>
+      </div>
+      <div class="hint">参考にしたサイト：<a href="https://hotto-hatto.com/refill-prescription-calculator/" target="_blank" rel="noopener noreferrer">薬サポ Hotto Hatto「リフィル処方箋の日数計算ツール」</a>の受付の流れ。根拠は国の法令・告示・通知・疑義解釈と、厚生労働省の「保険調剤確認事項リスト（薬局）令和8年度改訂版」で確かめました（2026年12月19日時点）。</div>
+    </details>
   </section>
 
   <!-- ======================= 日数計算 ======================= -->
@@ -140,40 +154,32 @@
     <div class="fig" id="figCount"></div>
     <ul>
       <li>次回調剤予定日＝前回の調剤日＋投薬日数（例：5月1日に30日分→5月31日）。通知の「前回の調剤日を起点とし、当該調剤に係る投薬期間を経過する日」を、調剤日を0日目、翌日を1日目として数えています。</li>
+      <li>この数え方は、民法の「期間の初日は算入しない」という原則に沿っています。1回目の「交付の日を含めて四日以内」は、条文が初日を含めると明記している例外です。</li>
+      <li>調剤日を1日目と数えても、30日分を5月1日から飲み始めると5月30日に飲み終わり、「投薬期間を経過する日」はその翌日の5月31日なので、同じ日になります。</li>
       <li>「全体の予定」の3回目以降は、前の回を予定日どおりに調剤した場合の日付です。前の回を早めたり遅らせたりすると、同じ日数だけずれます（その幅も表示します）。</li>
       <li>春分の日・秋分の日は、毎年2月の官報で翌年の日付が正式に決まります。このツールは計算式で求めています（2026年・2027年は内閣府の公表と一致することを確認済み）。祝日の表示は2007〜2099年です。</li>
     </ul>
     <div class="src-list">
       <span class="src-k">出典（押すと該当部分を表示）</span>
       <button type="button" class="src-btn" data-src="ryuui" data-focus="n4">留意事項通知（令和8年）通則4</button>
+      <button type="button" class="src-btn" data-src="minpo" data-focus="mp">民法 第140条・第141条</button>
       <button type="button" class="src-btn" data-src="gigi" data-focus="q7">疑義解釈（その1）問7</button>
     </div>
 
     <h3>調剤の前に確かめること</h3>
-    <ul>
-      <li>総使用回数の上限は3回。処方箋の「リフィル可」欄の✓と回数を確かめる。</li>
-      <li>リフィル処方箋にできない薬：投薬量に限度が定められている医薬品（新医薬品・麻薬・向精神薬など）と、鎮痛・消炎の効能・効果をもつ貼付剤（麻薬・向精神薬であるものと、専ら皮膚疾患に用いるものを除く）。</li>
-      <li>服薬状況などからリフィル処方箋での調剤が不適切と判断したときは、調剤せずに受診を勧め、処方医に速やかに情報提供する。</li>
-      <li>1回目・2回目（3回の場合）は、調剤日と次回調剤予定日を所定の欄に書き、薬局名と薬剤師名を余白か裏面に書いて、処方箋を患者に返す。写しは調剤録と一緒に、その調剤の終了日から3年間保管する。最後の回は調剤済処方箋として保管する。</li>
-      <li>予定の時期に来局がなければ電話などで状況を確かめ、連絡がつかないときは必要に応じて処方医に情報提供する。別の薬局で次の調剤を受ける予定なら、調剤の状況などを伝えるか、記録を患者に渡す。</li>
-    </ul>
-    <div class="src-list">
-      <span class="src-k">出典（押すと該当部分を表示）</span>
-      <button type="button" class="src-btn" data-src="rikai" data-focus="p26a">保険調剤の理解のために（令和8年度）</button>
-      <button type="button" class="src-btn" data-src="ryotan" data-focus="ro">療担規則 第20条第3号ロ（3回まで）</button>
-      <button type="button" class="src-btn" data-src="ryuui" data-focus="n5">留意事項通知（令和8年）通則5</button>
-      <button type="button" class="src-btn" data-src="gigi" data-focus="q8">疑義解釈（その1）問8</button>
-    </div>
+    <p>「リフィル処方箋」タブの「チェックリスト」にまとめました。各項目の「根拠と補足」から、根拠の資料を開けます。</p>
 
     <h3>国の通知に明記がない点</h3>
     <ul>
-      <li>次回調剤予定日の日付の計算例。通知は「投薬期間を経過する日を次回調剤予定日（実際に投薬が終了する日）」とするだけで、例はありません。このツールは調剤日＋投薬日数で計算しますが、調剤日を1日目と数えると1日早くなります。期間の最初の日や最後の日に来局したときは、処方箋の記載も確かめてください。</li>
+      <li>次回調剤予定日の日付の計算例。通知に例はありませんが、民法の期間の数え方から「調剤日＋投薬日数」と読むのが自然で、薬剤師会の資料の記入例も同じです。通知のかっこ書き「（実際に投薬が終了する日）」を「最後に飲む日」と読むと1日早くなりますが、条文の「投薬期間を経過する日」とは合いません。処方箋に書かれた予定日がツールと違うときは、記載された予定日を基準に判断し、必要なら処方医や前回の薬局に確かめてください。</li>
       <li>残薬調整で日数を減らした場合の次回調剤予定日の扱い。京都府薬剤師会の研修会Q&amp;Aでは「残薬調整をしても次回の調剤予定日は変わらない」と回答しています（国の通知ではありません）。</li>
       <li>休薬期間のある薬（例：21日服用・7日休薬）は、休薬期間を含めて投薬期間とするのが通常の考え方です。医師の意図がはっきりしないときは疑義照会で確かめます（同Q&amp;A）。</li>
     </ul>
     <div class="src-list">
       <span class="src-k">出典（押すと該当部分を表示）</span>
       <button type="button" class="src-btn" data-src="ryuui" data-focus="n4">留意事項通知（令和8年）通則4</button>
+      <button type="button" class="src-btn" data-src="minpo" data-focus="mp">民法 第140条・第141条</button>
+      <button type="button" class="src-btn" data-src="kyoto2" data-focus="rei">京都府薬剤師会 記入例</button>
       <button type="button" class="src-btn" data-src="kyoto" data-focus="zan">京都府薬剤師会 研修会Q&amp;A</button>
     </div>
     <p class="src">このツールは計算の補助です。最終的な判断は、処方箋の記載と最新の通知に基づいて薬剤師が行ってください。</p>
