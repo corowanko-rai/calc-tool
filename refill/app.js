@@ -540,13 +540,19 @@
 
   /* ---------------- 出典の抜粋（ハイライト付き） ----------------
      sources.js の原文抜粋を、ダイアログに表示する。強調部分は <mark>。 */
-  function sourceUrl(src) {
+  // 開いた抜粋にページ番号があれば、そのページを開く（なければ資料のページ）
+  function sourcePage(src, ex) {
+    const p = (ex && ex.page) || src.page;
+    return (Number.isInteger(p) && p > 0 && p < 10000) ? p : 0;
+  }
+  function sourceUrl(src, ex) {
     let u = src.url;
     if (!/^https:\/\//.test(u)) return null;          // 想定外のURLは出さない
+    const pg = sourcePage(src, ex);
     if (src.textFragments && src.textFragments.length) {
       u += '#:~:' + src.textFragments.map(function (f) { return 'text=' + encodeURIComponent(f); }).join('&');
-    } else if (src.page) {
-      u += '#page=' + src.page;
+    } else if (pg) {
+      u += '#page=' + pg;
     }
     return u;
   }
@@ -558,8 +564,10 @@
     $('svOrg').textContent = S.org;
     const body = $('svBody');
     body.replaceChildren();
-    body.appendChild(el('div', 'sv-where', '該当箇所：' + S.where + '（黄色は、このツールで付けた強調です。〔要約〕は原文ではなく、このツールでまとめた要旨です）'));
-    let focusEl = null;
+    const hasSum = S.excerpts.some(function (ex) { return ex.body.some(function (p) { return p.sum; }); });
+    body.appendChild(el('div', 'sv-where', '該当箇所：' + S.where + '（黄色は、このツールで付けた強調です。' +
+      (hasSum ? '〔要約〕は原文ではなく、このツールでまとめた要旨です。' : '') + '「…」は省略した部分です）'));
+    let focusEl = null, focusEx = null;
     S.excerpts.forEach(function (ex) {
       const box = el('div', 'sv-ex');
       box.id = 'sv-' + ex.id;
@@ -577,13 +585,13 @@
         }
       });
       box.appendChild(tx);
-      if (ex.id === focusId) { box.classList.add('focus'); focusEl = box; }
+      if (ex.id === focusId) { box.classList.add('focus'); focusEl = box; focusEx = ex; }
       body.appendChild(box);
     });
     if (S.note) body.appendChild(el('div', 'sv-note', S.note));
-    const url = sourceUrl(S);
+    const url = sourceUrl(S, focusEx);
     if (url) {
-      const a = el('a', 'sv-link', S.linkLabel || '原文を開く');
+      const a = el('a', 'sv-link', (S.linkLabel || '原文を開く').replace('{p}', String(sourcePage(S, focusEx))));
       a.href = url;
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
@@ -592,7 +600,7 @@
     if (S.linkNote) body.appendChild(el('div', 'sv-note', S.linkNote));
     body.appendChild(el('div', 'sv-legal', S.legal === 'quote'
       ? '出典を示した短い引用です。質問や記入例は、このツールで要約しています。'
-      : '出典：' + S.credit + '（' + S.url + '）。原文から一部を抜き出し、強調と要約を加えています（法令・告示・通知は著作権法第13条により著作権の対象外。官公庁の資料は、各ホームページの利用規約に従って掲載）。'));
+      : '出典：' + S.credit + '（' + S.url + '）。原文から一部を抜き出し、強調' + (hasSum ? 'と要約' : '') + 'を加えています（法令・告示・通知は著作権法第13条により著作権の対象外。官公庁の資料は、各ホームページの利用規約に従って掲載）。'));
     if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
     else dlg.setAttribute('open', '');
     dlg.scrollTop = 0;
