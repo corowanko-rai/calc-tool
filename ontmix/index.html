@@ -856,9 +856,12 @@ function renderDrugRows() {
     const delBtn = document.createElement('button');
     delBtn.className = 'drug-del';
     delBtn.textContent = '×';
-    delBtn.disabled = idx < 2;
+    // 最初の2行は行自体は消せない（最低2剤）ので、押すと薬剤名と量を消去する
+    delBtn.title = idx < 2 ? '薬剤名と量を消去' : 'この薬剤を削除';
+    delBtn.setAttribute('aria-label', delBtn.title);
     delBtn.addEventListener('click', () => {
-      state.drugs.splice(idx, 1);
+      if (idx < 2) { d.name = ''; d.amount = null; }
+      else state.drugs.splice(idx, 1);
       renderDrugRows(); recalc();
     });
 
