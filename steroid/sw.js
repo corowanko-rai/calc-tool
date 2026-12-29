@@ -1,16 +1,20 @@
 /* ステロイド外用薬ランク  Service Worker（オフライン起動用）
    - steroid フォルダ内のファイルだけをキャッシュする（他アプリのキャッシュには触れない） */
 'use strict';
-const VERSION = 'steroid-v1.0.0';
+const VERSION = 'steroid-v1.1.0';
 const SHELL = [
   './', './index.html', './style.css', './ranks.js', './products.js', './core.js', './app.js', './manifest.json',
   './icon-192.png', './icon-512.png', './icon-192-maskable.png', './icon-512-maskable.png', './apple-touch-icon.png'
 ];
 
+// 供給状況アプリが毎日作る製品一覧。オフラインでも前回の内容を使えるように、これだけは steroid フォルダの外でも保存する
+const FEED = new URL('/medicationsupplystatus/steroid-products.json', self.location).href;
+
 self.addEventListener('install', function (e) {
   // ブラウザのHTTPキャッシュに残った古いファイルを取り込まないよう、サーバーから取り直す（cache: 'reload'）
   e.waitUntil(caches.open(VERSION).then(function (c) {
-    return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); }));
+    return c.addAll(SHELL.map(function (u) { return new Request(u, { cache: 'reload' }); }))
+      .then(function () { return c.add(new Request(FEED, { cache: 'reload' })).catch(function () { /* なくても動く */ }); });
   }).then(function () { return self.skipWaiting(); }));
 });
 
@@ -29,7 +33,7 @@ self.addEventListener('fetch', function (e) {
   let url;
   try { url = new URL(req.url); } catch (err) { return; }
   if (url.origin !== self.location.origin) return;
-  if (!url.href.startsWith(self.registration.scope)) return;   // steroid フォルダ外（他アプリ）は扱わない
+  if (url.href !== FEED && !url.href.startsWith(self.registration.scope)) return;   // steroid フォルダ外（他アプリ）は扱わない
 
   // 画面本体：ネット優先（更新をすぐ反映）、オフライン時はキャッシュ
   if (req.mode === 'navigate') {

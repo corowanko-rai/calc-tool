@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const C = window.SteroidCore, R = window.SteroidRanks, P = window.SteroidProducts;
-  const FEED = '/medicationsupplystatus/widget-changes.json';   // 供給状況アプリが公開している「直近の変化」（同じサイト内）
+  const FEED = '/medicationsupplystatus/steroid-products.json';   // 供給状況アプリが毎日作る製品一覧（同じサイト内）
   const AUTO_OPEN = 4;   // 検索結果の成分がこの数以下なら、製品まで開いて見せる
 
   const $ = function (id) { return document.getElementById(id); };
@@ -17,17 +17,25 @@
     return e;
   }
 
-  const groups = C.build(R, P);
+  let data = P;   // 今使っている製品一覧。最初は手元の控え、読み込めたら供給状況アプリの一覧に替える
+  let groups = [];
   const rankOf = {};
   R.RANKS.forEach(function (r) { rankOf[r.no] = r; });
   // 表に名前はあるが、今の厚労省の一覧に製品がない商品名
-  const goneBrands = {};
-  groups.forEach(function (e) {
-    e.g.brands.forEach(function (b) {
-      const k = C.norm(b);
-      if (!e.items.some(function (i) { return C.norm(i.p.n).indexOf(k) >= 0; })) goneBrands[e.g.id + '/' + b] = true;
+  let goneBrands = {};
+  let fresh = true;   // 供給状況を見せてよい新しさか
+  function setData(d) {
+    data = d;
+    groups = C.build(R, d);
+    fresh = C.supplyFresh(d.asOf, todayISO());
+    goneBrands = {};
+    groups.forEach(function (e) {
+      e.g.brands.forEach(function (b) {
+        const k = C.norm(b);
+        if (!e.items.some(function (i) { return C.norm(i.p.n).indexOf(k) >= 0; })) goneBrands[e.g.id + '/' + b] = true;
+      });
     });
-  });
+  }
 
   const state = { q: '', rank: null, form: '', okOnly: false };
   const toggled = {};   // 手で開け閉めした成分（検索や絞り込みを変えたら忘れる）
@@ -36,11 +44,9 @@
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
-  let supply = C.supplyFrom(P, null, todayISO());
 
   function jpDate(iso) { const a = iso.split('-').map(Number); return a[0] + '年' + a[1] + '月' + a[2] + '日'; }
-  function statusOf(p) { const s = supply.map[p.y]; return s ? s.s : null; }
-  function volOf(p) { const s = supply.map[p.y]; return s ? s.v : null; }
+  function statusOf(p) { return fresh ? p.s : null; }
 
   /* ---------------- 絞り込みの部品 ---------------- */
   function buildRankSeg() {
@@ -68,12 +74,12 @@
     $('rankSeg').querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.rank === (state.rank === null ? '' : String(state.rank)))); });
     $('formSeg').querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.form === state.form)); });
     $('qClear').hidden = !state.q;
-    $('okOnly').disabled = !supply.ok;
-    if (!supply.ok) { state.okOnly = false; $('okOnly').checked = false; }
+    $('okOnly').disabled = !fresh;
+    if (!fresh) { state.okOnly = false; $('okOnly').checked = false; }
   }
 
   /* ---------------- 一覧 ---------------- */
-  const SRC_TAG = { same: ['same', '成分は表8'], ref: ['ref', '参考サイト'], none: ['none', '記載なし'] };
+  const SRC_TAG = { same: ['same', '成分は表8'], ref: ['ref', '参考サイト'], none: ['none', '記載なし'], new: ['none', '未確認'] };
 
   const FORM_ORDER = ['軟膏', 'クリーム', 'ローション', '外用液', 'ゾル', 'ゲル', 'シャンプー', 'フォーム', 'テープ'];
 
@@ -97,8 +103,8 @@
     main.appendChild(el('div', 'pd-sub', sub.join('・')));
     if (i.p.e) main.appendChild(el('div', 'pd-exp', i.p.e < todayISO() ? '経過措置は' + jpDate(i.p.e) + 'で終了' : '経過措置 ' + jpDate(i.p.e) + 'まで'));
     li.appendChild(main);
-    if (supply.ok) {
-      const s = statusOf(i.p), v = volOf(i.p);
+    if (fresh) {
+      const s = i.p.s, v = i.p.v;
       const box = el('div', 'pd-sup');
       box.appendChild(el('span', 'sup s' + s, ['通常出荷', '限定出荷', '供給停止'][s]));
       if (v === 4) box.appendChild(el('span', 'sup del', '薬価削除予定'));
@@ -170,7 +176,7 @@
     const st = $('status');
     st.replaceChildren();
     st.appendChild(el('span', 'n', res.length + '件・' + nItems + '製品'));
-    st.appendChild(el('span', 'asof', supply.ok ? '供給状況 ' + jpDate(supply.asOf) + '時点' : '供給状況は、下の「医薬品供給状況」で確認してください'));
+    st.appendChild(el('span', 'asof', fresh ? '供給状況 ' + jpDate(data.asOf) + '時点' : '供給状況は、下の「医薬品供給状況」で確認してください'));
 
     const same = C.sameNameRanks(state.q, res);
     const sb = $('same');
@@ -229,15 +235,21 @@
   $('qClear').addEventListener('click', function () { q.value = ''; onQ(); q.focus(); });
   $('okOnly').addEventListener('change', function () { state.okOnly = this.checked; changed(); });
 
+  setData(P);
   buildRankSeg();
   buildFormSeg();
   render();
 
-  /* ---------------- 供給状況の「直近の変化」を重ねる（読めなければ手元の状態のまま） ---------------- */
+  /* ---------------- 最新の製品一覧を読む（読めなければ、前に読んだもの（sw.js が保存）か手元の控えのまま） ---------------- */
   if (location.protocol.indexOf('http') === 0) {
     fetch(FEED, { cache: 'no-cache', credentials: 'omit', referrerPolicy: 'no-referrer' })
       .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (feed) { if (feed) { supply = C.supplyFrom(P, feed, todayISO()); render(); } })
+      .then(function (feed) {
+        const d = C.readFeed(feed, P);
+        if (!d || (d.asOf === P.asOf && JSON.stringify(d.items) === JSON.stringify(P.items))) return;   // 同じなら画面を作り直さない
+        setData(d);
+        render();
+      })
       .catch(function () { /* オフラインなど */ });
   }
 

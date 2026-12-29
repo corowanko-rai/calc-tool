@@ -34,7 +34,7 @@
   }
   function formKey(form) { return form === '軟膏' ? 'oint' : form === 'クリーム' ? 'cream' : 'other'; }
 
-  /* ---------------- 索引 ---------------- */
+  /* ---------------- 索引（ランク表の成分ごとに製品をまとめる） ---------------- */
   function build(ranks, products) {
     const byId = {};
     const groups = ranks.GROUPS.map(function (g) {
@@ -45,8 +45,17 @@
       return e;
     });
     products.items.forEach(function (p) {
-      const e = byId[p.g];
-      if (!e) return;
+      let e = byId[p.g];
+      if (!e) {   // ランク表にない製品（新しい成分・濃度）。推測でランクを付けず「未確認」として出す
+        const key = 'new-' + p.y.slice(0, 7) + '-' + (p.c || '');
+        e = byId[key];
+        if (!e) {
+          const g = { id: key, rank: 0, src: 'new', conc: String(p.c || '').replace(/1(g|mL)$/, ''), name: p.i || '成分名は未確認', brands: [p.n],
+            note: '新しく厚生労働省の一覧に加わった製品です。ランクはまだ確認していません。' };
+          e = byId[key] = { g: g, items: [], brandKeys: [norm(p.n)], text: [g.name, p.n].map(norm).join('|') };
+          groups.push(e);
+        }
+      }
       const form = formOf(p.n);
       e.items.push({ p: p, form: form, fk: formKey(form), text: [p.n, p.m, p.t, p.y].map(norm).join('|') });
     });
@@ -115,37 +124,33 @@
     return keys.filter(Boolean).length > 1 ? keys.map(function (k) { return { rank: k, brands: by[k] }; }) : [];
   }
 
-  /* ---------------- 供給状況 ----------------
-     products.js は作った日の状態。そこへ、供給状況アプリが公開している「直近の変化」
-     （widget-changes.json。約60日分）を重ねて、今の状態にする。
-     変化の記録が products.js の日付までさかのぼれないときは、間が抜けるので使わない。 */
-  const KEEP_DAYS = 60;   // 通信できないときに、手元の状態を見せてよい日数
+  /* ---------------- 製品一覧と供給状況 ----------------
+     供給状況アプリが毎日作って公開する一覧（steroid-products.json）を読む。
+     形がおかしいとき・手元の控え（products.js）より古いときは使わず、null を返す */
+  const KEEP_DAYS = 30;   // 基準日からこの日数を過ぎた供給状況は見せない（更新が止まったときに、古い状態を今の状態と思わせない）
+  const MIN_ITEMS = 100;
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
   function dayNo(iso) { const a = iso.split('-').map(Number); return Math.round(Date.UTC(a[0], a[1] - 1, a[2]) / 86400000); }
+  function isStr(x, max) { return typeof x === 'string' && x.length <= max; }
+  function code(x, max) { return Number.isInteger(x) && x >= 0 && x <= max; }
 
-  function supplyFrom(products, feed, todayISO) {
-    const st = {};
-    products.items.forEach(function (p) { st[p.y] = { s: p.s, v: p.v }; });
-    const base = products.asOf;
-    if (feed && feed.v === 1 && ISO.test(feed.date) && ISO.test(feed.from) && Array.isArray(feed.sc) && Array.isArray(feed.vc)) {
-      if (feed.date >= base && dayNo(feed.from) <= dayNo(base) + 1) {
-        const apply = function (list, key, max) {
-          list.filter(function (c) { return Array.isArray(c) && st[c[0]] && ISO.test(c[1]) && c[1] > base && Number.isInteger(c[3]) && c[3] >= 0 && c[3] <= max; })
-            .sort(function (a, b) { return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0; })
-            .forEach(function (c) { st[c[0]][key] = c[3]; });
-        };
-        apply(feed.sc, 's', 2);
-        apply(feed.vc, 'v', 4);
-        return { ok: true, asOf: feed.date, map: st };
-      }
-      if (feed.date > base) return { ok: false, asOf: base, map: {} };
-    }
-    const age = dayNo(todayISO) - dayNo(base);
-    return age <= KEEP_DAYS ? { ok: true, asOf: base, map: st } : { ok: false, asOf: base, map: {} };
+  function readFeed(feed, bundled) {
+    if (!feed || feed.v !== 1 || !ISO.test(feed.asOf) || !Array.isArray(feed.items) || feed.asOf < bundled.asOf) return null;
+    const seen = {};
+    const items = feed.items.filter(function (p) {
+      const ok = p && /^[0-9A-Z]{12}$/.test(p.y) && !seen[p.y] && isStr(p.n, 100) && p.n && isStr(p.m, 60) && isStr(p.t, 10) &&
+        isStr(p.g, 20) && code(p.s, 2) && code(p.v, 4) && (p.e === undefined || ISO.test(p.e)) &&
+        (p.i === undefined || isStr(p.i, 150)) && (p.c === undefined || isStr(p.c, 60));
+      if (ok) seen[p.y] = true;
+      return ok;
+    });
+    if (items.length < MIN_ITEMS || items.length !== feed.items.length) return null;
+    return { asOf: feed.asOf, items: items };
   }
+  function supplyFresh(asOf, todayISO) { return dayNo(todayISO) - dayNo(asOf) <= KEEP_DAYS; }
 
   const api = { norm: norm, terms: terms, formOf: formOf, build: build, search: search, rankWord: rankWord,
-    sameNameRanks: sameNameRanks, supplyFrom: supplyFrom, KEEP_DAYS: KEEP_DAYS };
+    sameNameRanks: sameNameRanks, readFeed: readFeed, supplyFresh: supplyFresh, KEEP_DAYS: KEEP_DAYS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SteroidCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
