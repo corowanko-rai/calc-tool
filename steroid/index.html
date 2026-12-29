@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<!-- 自分のオリジンのファイル以外は読み込まない。画面への文字列の直接書き込み（innerHTML等）も禁止（Trusted Types） -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types steroid-sw">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0a4a40">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="ステロイド">
+<title>ステロイド外用薬ランク</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script src="ranks.js" defer></script>
+<script src="products.js" defer></script>
+<script src="core.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <h1><span class="mark"></span>ステロイド外用薬ランク<small>Topical Steroids</small></h1>
+
+  <div class="finder" id="finder">
+    <div class="q-row">
+      <input type="search" id="q" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="薬の名前・成分名・会社名" aria-label="薬の名前・成分名・会社名で探す">
+      <button type="button" class="q-clear" id="qClear" aria-label="検索の文字を消す" hidden>✕</button>
+    </div>
+    <div class="ranks" id="rankSeg" role="group" aria-label="ランクで絞り込む"></div>
+  </div>
+
+  <div class="filters">
+    <div class="seg" id="formSeg" role="group" aria-label="剤形で絞り込む"></div>
+    <label class="toggle"><input type="checkbox" id="okOnly">通常出荷の製品だけ</label>
+  </div>
+
+  <div class="status" id="status" aria-live="polite"></div>
+  <div class="samebox" id="same" hidden></div>
+
+  <main id="list"></main>
+
+  <details class="card basis" id="basisBox">
+    <summary><span class="section-label">根拠と注意</span></summary>
+
+    <h3>ランクの付け方</h3>
+    <ul>
+      <li><b>印のない成分</b>：「アトピー性皮膚炎診療ガイドライン2024」の表8（1045頁、2023年6月現在）に載っている成分と濃度です。後発品は、表8の成分・濃度と同じなので同じランクに入れています。</li>
+      <li><span class="tag same">成分は表8</span>：表8と同じステロイドを同じ濃度で含む配合剤です。配合剤そのものは表8にありません。</li>
+      <li><span class="tag ref">参考サイト</span>：表8になく、はなふさ皮膚科のランク表の分類によるものです。</li>
+      <li><span class="tag none">記載なし</span>：表8にも参考サイトにもランクの記載がないものです。推測でランクは付けていません。</li>
+    </ul>
+
+    <h3>ランクを見るときの注意</h3>
+    <p>2つ目と3つ目は、ガイドラインにあるアトピー性皮膚炎の治療での考え方です。</p>
+    <ul>
+      <li>表8は国内の5段階の分類です。米国は7段階、ヨーロッパは4段階なので、海外の資料とは合いません。</li>
+      <li>塗る場所で吸収が変わります。前腕の伸側を1とすると、頬13.0、頭部3.5、頸部6.0、陰嚢42とされています。顔は原則としてIV群以下を使います。重症のときは、重症度に合うランクで早く落ち着かせてから減らしていきます（1046頁）。</li>
+      <li>年齢を理由にランクを下げる必要はありません。ただし乳幼児・小児は短い期間で効果が出やすいので、使う期間に注意します（1046頁）。</li>
+      <li>同じ成分・同じランクでも、変更調剤ができるという意味ではありません。基剤が違うと使い心地も変わります。</li>
+    </ul>
+
+    <h3>供給状況の表示</h3>
+    <ul>
+      <li>厚生労働省の公表資料をもとにした、供給状況アプリのデータを使っています。日付は検索欄の下に出します。</li>
+      <li>日付をさかのぼれないほど古くなったときは、間違った状態を見せないよう、供給状況を表示しません。</li>
+    </ul>
+
+    <h3>入れていないもの</h3>
+    <p>吸入・点鼻・口腔用・坐剤・注腸・点眼液・痔の薬と、市販薬は入れていません。</p>
+
+    <h3>出典</h3>
+    <ul class="links">
+      <li><a href="https://www.jsaweb.jp/uploads/files/%E3%82%A2%E3%83%88%E3%83%94%E3%83%BC%E6%80%A7%E7%9A%AE%E8%86%9A%E7%82%8E%E8%A8%BA%E7%99%82%E3%82%AC%E3%82%A4%E3%83%89%E3%83%A9%E3%82%A4%E3%83%B32024%28HP%E6%8E%B2%E8%BC%89%E7%94%A8%29%283%29.pdf#page=21" target="_blank" rel="noopener noreferrer">アトピー性皮膚炎診療ガイドライン2024（PDF。表8は21ページ目）</a></li>
+      <li><a href="https://hanafusa-hifuka.com/medicine/steroid-rank/" target="_blank" rel="noopener noreferrer">はなふさ皮膚科「ステロイド外用薬のランク」</a></li>
+      <li>厚生労働省「医療用医薬品供給状況」「薬価基準収載品目リスト」（加工して作成）</li>
+      <li>配合剤と眼軟膏の成分量：各添付文書、承認申請資料（PMDA）</li>
+    </ul>
+    <p class="src">このツールは確認の補助です。最終的な判断は、処方の意図と最新の添付文書・ガイドラインに基づいて薬剤師が行ってください。</p>
+  </details>
+
+  <nav class="more" aria-label="関連するツール">
+    <a href="https://corowanko-rai.github.io/medicationsupplystatus/" target="_blank" rel="noopener noreferrer">医薬品供給状況</a>
+    <a href="https://kongo-check.wankocorocoro0217.workers.dev/" target="_blank" rel="noopener noreferrer">軟膏混合チェック</a>
+    <a href="../ontmix/">軟膏ツボ選択</a>
+  </nav>
+
+  <footer>検索した言葉は保存も送信もしません。<br>一度開けば、オフラインでも起動できます。</footer>
+</div>
+</body>
+</html>
